@@ -65,6 +65,8 @@ import {
 } from "@/lib/geo";
 import { natureEmoji } from "@/lib/nature";
 import { CustomerPhotoButton } from "@/components/customer-photo-button";
+import { buildToleShape, type ToleShape } from "@/lib/tole-shape";
+import { createToleShapeLayer } from "@/lib/tole-shape-layer";
 
 // ── Collection Journey Types ──────────────────────────────────────────────────
 interface JourneyCustomer {
@@ -671,6 +673,8 @@ function CollectionMapPage() {
   const mapRef = useRef<L.Map | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const routeLineRef = useRef<L.Polyline | null>(null);
+  const toleShapeLayerRef = useRef<L.LayerGroup | null>(null);
+  const lastFittedToleRef = useRef<string>("");
   const driverMarkerRef = useRef<L.Marker | null>(null);
   const tileLayerRef = useRef<L.Layer | null>(null);
 
@@ -943,6 +947,27 @@ function CollectionMapPage() {
     });
   }, [customersWithDues, selectedWard, selectedTole, filterOnlyDues, searchQuery]);
 
+  // Homes inside the selected tole — the source of the tole shape on the map.
+  // Deliberately ignores search / "बाँकी मात्र" filters so the outline and the
+  // amount tag never jitter while the user types.
+  const toleShape: ToleShape | null = useMemo(() => {
+    if (selectedTole === "all") return null;
+    const homes = customersWithDues.filter(
+      (c) => (selectedWard === "all" || c.ward === selectedWard) && c.tole.trim() === selectedTole,
+    );
+    if (homes.length === 0) return null;
+    return buildToleShape(
+      homes.map((c) => ({
+        card: c.card,
+        ward: c.ward,
+        name: c.name,
+        lat: c.displayLat,
+        lng: c.displayLng,
+        dueAmount: c.dueAmount,
+      })),
+    );
+  }, [customersWithDues, selectedWard, selectedTole]);
+
   // Count exact GPS vs approximate Ward area
   const exactGpsCount = useMemo(() => {
     return filteredCustomers.filter((c) => !c.isApproximateArea).length;
@@ -1017,6 +1042,8 @@ function CollectionMapPage() {
       markersLayerRef.current = null;
       driverMarkerRef.current = null;
       routeLineRef.current = null;
+      toleShapeLayerRef.current = null;
+      lastFittedToleRef.current = "";
       teamMemberMarkersRef.current.clear();
       setMapReady(0);
     };
@@ -1321,6 +1348,38 @@ function CollectionMapPage() {
       markersLayer.addLayer(marker);
     });
   }, [filteredCustomers, selectedCustomer]);
+
+  // Selected tole shape: blue house-to-house chain, hull outline and the
+  // amount-to-collect tag popping out of the middle of the shape.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (toleShapeLayerRef.current) {
+      map.removeLayer(toleShapeLayerRef.current);
+      toleShapeLayerRef.current = null;
+    }
+
+    if (!toleShape) {
+      lastFittedToleRef.current = "";
+      return;
+    }
+
+    toleShapeLayerRef.current = createToleShapeLayer(map, toleShape, {
+      amountText: `संकलन बाँकी ${money(toleShape.totalDue)}`,
+    });
+
+    // Fit the view once per tole selection so unrelated re-renders don't
+    // keep dragging the map around.
+    const fitKey = `${selectedWard}:${selectedTole}`;
+    if (lastFittedToleRef.current !== fitKey && toleShape.points.length > 0) {
+      lastFittedToleRef.current = fitKey;
+      map.fitBounds(L.latLngBounds(toleShape.points), {
+        padding: [70, 70],
+        maxZoom: 16,
+      });
+    }
+  }, [toleShape, selectedWard, selectedTole, mapReady]);
 
   // Update Route Polyline and Distance Display on Map
   useEffect(() => {
@@ -1953,8 +2012,8 @@ function CollectionMapPage() {
           </div>
         )}
 
-        {/* Floating Bubble Legend on Top-Left */}
-        {!hideBoxes && (
+        {/* Floating Bubble Legend on Top-Left (hidden while the tole panel shows) */}
+        {!hideBoxes && !toleShape && (
         <div className="absolute top-3 left-3 z-[1000] rounded-lg bg-card/95 backdrop-blur-md p-2.5 shadow-lg border border-border/80 text-[11px] max-w-[210px]">
           <div className="font-bold text-foreground mb-1.5 flex items-center gap-1">
             <span className="size-2 rounded-full bg-destructive" />
@@ -1995,6 +2054,72 @@ function CollectionMapPage() {
             </div>
           </div>
         </div>
+        )}
+
+        {/* Selected tole panel: total amount to collect + top-10 homes to pay.
+            The amount itself also floats on the shape as a blue tag; clicking a
+            row leaves the map and opens the receipt screen for that home. */}
+        {!hideBoxes && toleShape && (
+          <div className="absolute top-3 left-3 z-[1000] w-[250px] max-h-[70%] overflow-y-auto rounded-lg border border-primary/40 bg-card/95 p-2.5 text-[11px] shadow-lg backdrop-blur-md">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-1 font-bold text-foreground">
+                <Wallet className="size-3.5 shrink-0 text-destructive" />
+                <span className="truncate">टोल: {selectedTole}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedTole("all")}
+                className="rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                title="टोल छान्न बन्द गर्नुहोस्"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="mb-2 flex items-center justify-between rounded-lg border border-destructive/20 bg-destructive/10 px-2 py-1.5">
+              <span className="font-semibold text-muted-foreground">संकलन बाँकी</span>
+              <span className="font-mono font-extrabold text-destructive">
+                {money(toleShape.totalDue)}
+              </span>
+            </div>
+
+            <div className="mb-1.5 font-bold text-foreground">शीर्ष १० बक्यौता घर</div>
+
+            {toleShape.topHomes.length === 0 ? (
+              <div className="rounded-md border border-success/20 bg-success/10 px-2 py-2 text-center font-semibold text-success">
+                ✓ यो टोलका सबै घर चुक्ता छन्
+              </div>
+            ) : (
+              <div className="space-y-1">
+                {toleShape.topHomes.map((h, i) => (
+                  <button
+                    key={`${h.ward}-${h.card}`}
+                    type="button"
+                    onClick={() => navigate({ to: "/", search: { card: h.card, ward: h.ward } })}
+                    className="flex w-full items-center gap-2 rounded-md border border-border/60 bg-background/70 px-2 py-1.5 text-left transition-colors hover:border-primary/50 hover:bg-primary/10"
+                    title="रसिद काट्न खोल्नुहोस् (Open new receipt)"
+                  >
+                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[10px] font-extrabold text-primary">
+                      {i + 1}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-bold text-foreground">{h.name}</span>
+                      <span className="block text-[10px] text-muted-foreground">
+                        कार्ड {h.card} • वडा {h.ward}
+                      </span>
+                    </span>
+                    <span className="shrink-0 font-mono font-bold text-destructive">
+                      {money(h.dueAmount)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <p className="mt-1.5 text-[10px] text-muted-foreground">
+              घरमा क्लिक गरेर सीधै रसिद काट्नुहोस् →
+            </p>
+          </div>
         )}
 
         {/* Setting Driver Mode Alert Banner on Map */}

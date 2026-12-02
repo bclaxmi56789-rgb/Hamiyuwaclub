@@ -690,7 +690,7 @@ export type EventMinutes = {
 };
 
 type SpeechRecognitionResultLike = {
-  results: ArrayLike<ArrayLike<{ transcript: string; isFinal: boolean }>>;
+  results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }>;
 };
 
 export type SpeechRecognitionLike = {
@@ -700,8 +700,8 @@ export type SpeechRecognitionLike = {
   start(): void;
   stop(): void;
   onresult: ((e: SpeechRecognitionResultLike) => void) | null;
-  onerror: () => void;
-  onend: () => void;
+  onerror: ((e?: { error?: string }) => void) | null;
+  onend: (() => void) | null;
 };
 
 export type SpeechRecognitionCtor = new () => SpeechRecognitionLike;

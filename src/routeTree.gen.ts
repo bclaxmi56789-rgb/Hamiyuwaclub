@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as AiAssistantRouteImport } from './routes/ai-assistant'
 import { Route as AssetsRouteImport } from './routes/assets'
+import { Route as AttendanceRouteImport } from './routes/attendance'
 import { Route as CloudRouteImport } from './routes/cloud'
 import { Route as CollectionMapRouteImport } from './routes/collection-map'
 import { Route as DashboardRouteImport } from './routes/dashboard'
@@ -44,6 +45,11 @@ const AiAssistantRoute = AiAssistantRouteImport.update({
 const AssetsRoute = AssetsRouteImport.update({
   id: '/assets',
   path: '/assets',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AttendanceRoute = AttendanceRouteImport.update({
+  id: '/attendance',
+  path: '/attendance',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CloudRoute = CloudRouteImport.update({
@@ -141,6 +147,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/ai-assistant': typeof AiAssistantRoute
   '/assets': typeof AssetsRoute
+  '/attendance': typeof AttendanceRoute
   '/cloud': typeof CloudRoute
   '/collection-map': typeof CollectionMapRoute
   '/dashboard': typeof DashboardRoute
@@ -164,6 +171,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/ai-assistant': typeof AiAssistantRoute
   '/assets': typeof AssetsRoute
+  '/attendance': typeof AttendanceRoute
   '/cloud': typeof CloudRoute
   '/collection-map': typeof CollectionMapRoute
   '/dashboard': typeof DashboardRoute
@@ -188,6 +196,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/ai-assistant': typeof AiAssistantRoute
   '/assets': typeof AssetsRoute
+  '/attendance': typeof AttendanceRoute
   '/cloud': typeof CloudRoute
   '/collection-map': typeof CollectionMapRoute
   '/dashboard': typeof DashboardRoute
@@ -213,6 +222,7 @@ export interface FileRouteTypes {
     | '/'
     | '/ai-assistant'
     | '/assets'
+    | '/attendance'
     | '/cloud'
     | '/collection-map'
     | '/dashboard'
@@ -236,6 +246,7 @@ export interface FileRouteTypes {
     | '/'
     | '/ai-assistant'
     | '/assets'
+    | '/attendance'
     | '/cloud'
     | '/collection-map'
     | '/dashboard'
@@ -259,6 +270,7 @@ export interface FileRouteTypes {
     | '/'
     | '/ai-assistant'
     | '/assets'
+    | '/attendance'
     | '/cloud'
     | '/collection-map'
     | '/dashboard'
@@ -283,6 +295,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   AiAssistantRoute: typeof AiAssistantRoute
   AssetsRoute: typeof AssetsRoute
+  AttendanceRoute: typeof AttendanceRoute
   CloudRoute: typeof CloudRoute
   CollectionMapRoute: typeof CollectionMapRoute
   DashboardRoute: typeof DashboardRoute
@@ -324,6 +337,13 @@ declare module '@tanstack/react-router' {
       path: '/assets'
       fullPath: '/assets'
       preLoaderRoute: typeof AssetsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/attendance': {
+      id: '/attendance'
+      path: '/attendance'
+      fullPath: '/attendance'
+      preLoaderRoute: typeof AttendanceRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/cloud': {
@@ -459,6 +479,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   AiAssistantRoute: AiAssistantRoute,
   AssetsRoute: AssetsRoute,
+  AttendanceRoute: AttendanceRoute,
   CloudRoute: CloudRoute,
   CollectionMapRoute: CollectionMapRoute,
   DashboardRoute: DashboardRoute,

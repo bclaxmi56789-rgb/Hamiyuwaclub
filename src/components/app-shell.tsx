@@ -42,6 +42,7 @@ import {
   Eye,
   EyeOff,
   Fingerprint,
+  QrCode,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -111,6 +112,7 @@ const menuGroups = [
     items: [
       { to: "/masters", label: "People Master", nplabel: "ग्राहक तथा व्यक्ति दर्ता", icon: Users },
       { to: "/members", label: "Members & Staff", nplabel: "सदस्य तथा कर्मचारी", icon: UserCheck },
+      { to: "/attendance", label: "Attendance (QR)", nplabel: "हाजिरी (QR Attendance)", icon: QrCode },
       { to: "/plans", label: "Plan Master", nplabel: "योजना तथा दर रेट", icon: Layers },
       { to: "/vendors", label: "Vendor Master", nplabel: "सप्लायर्स तथा भेन्डर", icon: Building2 },
       { to: "/items", label: "Items & Assets", nplabel: "जिन्सी तथा सम्पत्ति", icon: Boxes },
@@ -393,7 +395,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         const ALL_ROUTES = [
           "/dashboard", "/trip-driver", "/collection-map", "/",
           "/receipts", "/receipts-payments", "/expenses", "/assets",
-          "/masters", "/members", "/plans", "/vendors", "/items",
+          "/masters", "/members", "/attendance", "/plans", "/vendors", "/items",
           "/reports", "/minutes", "/events",
         ];
         let cachedPerms: EmployeePermission[] = [];
@@ -900,7 +902,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   return (
     <AppContext.Provider value={appContextValue}>
       <div
-        className={`min-h-screen lg:grid lg:h-screen lg:overflow-hidden ${collapsed ? "lg:grid-cols-[72px_minmax(0,1fr)]" : "lg:grid-cols-[265px_minmax(0,1fr)]"}`}
+        className={`min-h-screen overflow-x-hidden lg:grid lg:h-screen lg:overflow-hidden ${collapsed ? "lg:grid-cols-[72px_minmax(0,1fr)]" : "lg:grid-cols-[265px_minmax(0,1fr)]"}`}
       >
         {/* Mobile drawer: taps outside (backdrop) or a menu item close it */}
         {drawerOpen && (
@@ -1101,7 +1103,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </Button>
           </div>
         </aside>
-        <div ref={contentRef} className="min-w-0 lg:h-full lg:overflow-y-auto">
+        <div ref={contentRef} className="min-w-0 overflow-x-hidden lg:h-full lg:overflow-y-auto">
           {/* Floating open button — the top strip is gone */}
           <Button
             variant="outline"
@@ -1119,12 +1121,12 @@ export function AppShell({ children }: { children: ReactNode }) {
             </p>
           )}
           {/* Top bar opposite the navigation: access profile + theme + sign out */}
-          <div className="no-print sticky top-0 z-20 flex items-center justify-end gap-3 border-b border-border bg-background/90 px-4 py-2 backdrop-blur sm:px-7">
+          <div className="no-print sticky top-0 z-20 flex items-center justify-end gap-2 sm:gap-3 border-b border-border bg-background/90 px-3 py-2 backdrop-blur sm:px-7">
             {/* Right side controls: Profile / Theme / Sign out */}
-            <div className="flex items-center gap-3 ml-auto">
+            <div className="flex flex-wrap items-center justify-end gap-2 sm:gap-3 ml-12 lg:ml-auto min-w-0">
               {/* ─── Access Profile Indicator ─── */}
               {currentRole === "employee" ? (
-                <div className="flex items-center gap-2 ml-12 lg:ml-0">
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                   <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-secondary border border-border text-xs font-bold text-foreground">
                     <span className="size-2 rounded-full bg-emerald-500 animate-pulse" />
                     <span className="truncate max-w-[150px] sm:max-w-[200px]">
@@ -1154,7 +1156,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                   </Button>
                 </div>
               ) : (
-                <div className="flex items-center gap-2 ml-12 lg:ml-0">
+                <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
                   <span className="text-[11px] font-semibold text-muted-foreground hidden sm:inline shrink-0">
                     पहुँच प्रोफाइल:
                   </span>
@@ -1188,7 +1190,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                       }
                     }}
                   >
-                    <SelectTrigger className="h-8 text-xs font-semibold w-[200px] sm:w-[250px] border-primary/30 bg-primary/5 text-foreground focus:ring-primary/30">
+                    <SelectTrigger className="h-8 text-xs font-semibold w-[145px] sm:w-[250px] border-primary/30 bg-primary/5 text-foreground focus:ring-primary/30">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

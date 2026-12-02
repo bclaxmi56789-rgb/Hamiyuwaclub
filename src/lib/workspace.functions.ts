@@ -303,6 +303,49 @@ export const saveCustomer = createServerFn({ method: "POST" })
     return insertRes.data as Person;
   });
 
+export const bulkRenameTole = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    z.object({
+      fromToles: z.array(z.string().trim().min(1).max(80)).min(1),
+      toTole: z.string().trim().min(1).max(80),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    const cleanTarget = data.toTole.trim();
+    const sources = Array.from(new Set(data.fromToles.map((t) => t.trim()).filter(Boolean)));
+    if (!sources.length) {
+      throw new Error("कम्तीमा एउटा टोल छान्नुहोस् (Select at least one source tole).");
+    }
+
+    const { data: updatedCustomers, error: custErr } = await context.supabase
+      .from("customer_master")
+      .update({ tole: cleanTarget })
+      .eq("owner_id", context.userId)
+      .in("tole", sources)
+      .select("id");
+
+    if (custErr) {
+      throw new Error(custErr.message || "Could not update customer toles.");
+    }
+
+    const { data: updatedReceipts, error: rcptErr } = await context.supabase
+      .from("ward_receipts")
+      .update({ tole: cleanTarget })
+      .eq("owner_id", context.userId)
+      .in("tole", sources)
+      .select("id");
+
+    if (rcptErr) {
+      throw new Error(rcptErr.message || "Could not update receipt toles.");
+    }
+
+    return {
+      customersUpdated: updatedCustomers?.length ?? 0,
+      receiptsUpdated: updatedReceipts?.length ?? 0,
+    };
+  });
+
 export const savePlan = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator(
@@ -4049,4 +4092,121 @@ export const saveAdminPin = createServerFn({ method: "POST" })
     } catch (e: any) {
       return { ok: false, error: e?.message };
     }
+  });
+
+export interface AttendanceLog {
+  id: string;
+  owner_id?: string;
+  date_bs: string;
+  person_type: "employee" | "member";
+  person_id: string;
+  person_name: string;
+  designation: string;
+  action: "in" | "out";
+  place: string;
+  remarks: string;
+  scanned_at: string;
+  recorded_by?: string;
+}
+
+export const getAttendanceLogs = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    z
+      .object({
+        date_bs: z.string().trim().max(20).optional(),
+      })
+      .optional(),
+  )
+  .handler(async ({ data, context }) => {
+    let q = context.supabase
+      .from("attendance_logs")
+      .select("*")
+      .eq("owner_id", context.userId)
+      .order("scanned_at", { ascending: false })
+      .limit(500);
+
+    if (data?.date_bs) {
+      q = q.eq("date_bs", data.date_bs);
+    }
+
+    const res = await q;
+    if (res.error) {
+      if (isMissingTable(res.error)) return [] as AttendanceLog[];
+      throw new Error(res.error.message || "Could not load attendance logs.");
+    }
+    return (res.data ?? []) as AttendanceLog[];
+  });
+
+export const recordAttendanceScan = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    z.object({
+      date_bs: z.string().trim().min(1).max(20),
+      person_type: z.enum(["employee", "member"]),
+      person_id: z.string().trim().min(1).max(100),
+      person_name: z.string().trim().min(1).max(120),
+      designation: z.string().trim().max(100).optional().default(""),
+      place: z.string().trim().min(1).max(80),
+      remarks: z.string().trim().max(250).optional().default(""),
+      recorded_by: z.string().trim().max(100).optional().default(""),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    // Check latest scan for this person on this BS date to automatically toggle IN <-> OUT
+    const latestRes = await context.supabase
+      .from("attendance_logs")
+      .select("id, action, scanned_at")
+      .eq("owner_id", context.userId)
+      .eq("date_bs", data.date_bs)
+      .eq("person_id", data.person_id)
+      .order("scanned_at", { ascending: false })
+      .limit(1);
+
+    if (latestRes.error) {
+      throw new Error(latestRes.error.message || "Could not check previous attendance scan.");
+    }
+
+    const lastAction = (latestRes.data?.[0] as { action?: string } | undefined)?.action;
+    const nextAction: "in" | "out" = lastAction === "in" ? "out" : "in";
+    const nowIso = new Date().toISOString();
+
+    const insRes = await context.supabase
+      .from("attendance_logs")
+      .insert({
+        owner_id: context.userId,
+        date_bs: data.date_bs,
+        person_type: data.person_type,
+        person_id: data.person_id,
+        person_name: data.person_name,
+        designation: data.designation || "",
+        action: nextAction,
+        place: data.place,
+        remarks: data.remarks || "",
+        scanned_at: nowIso,
+        recorded_by: data.recorded_by || "",
+      })
+      .select("*")
+      .single();
+
+    if (insRes.error) {
+      throw new Error(insRes.error.message || "Could not record attendance scan.");
+    }
+
+    return insRes.data as AttendanceLog;
+  });
+
+export const deleteAttendanceLog = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(z.object({ id: z.string().trim().min(1) }))
+  .handler(async ({ data, context }) => {
+    const res = await context.supabase
+      .from("attendance_logs")
+      .delete()
+      .eq("id", data.id)
+      .eq("owner_id", context.userId);
+    if (res.error) {
+      throw new Error(res.error.message || "Could not delete attendance log.");
+    }
+    return { ok: true };
   });

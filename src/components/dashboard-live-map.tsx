@@ -20,6 +20,7 @@
  */
 
 import { useEffect, useRef, useState, useMemo, useCallback } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { maplibreGL } from "@maplibre/maplibre-gl-leaflet";
@@ -41,6 +42,7 @@ import {
   type TripPoint,
 } from "@/lib/workspace.functions";
 import { Button } from "@/components/ui/button";
+import { money } from "@/components/workspace";
 import { SearchSelect } from "@/components/search-select";
 import {
   LocateFixed,
@@ -59,6 +61,7 @@ import {
   Search,
   Check,
   RotateCw,
+  Wallet,
 } from "lucide-react";
 import {
   BIRENDRANAGAR_CENTER,
@@ -68,6 +71,8 @@ import {
   resolveCustomerLocation,
 } from "@/lib/geo";
 import { natureEmoji, natureLabel } from "@/lib/nature";
+import { buildToleShape, type ToleShape } from "@/lib/tole-shape";
+import { createToleShapeLayer } from "@/lib/tole-shape-layer";
 import {
   np,
   tripStatus,
@@ -155,7 +160,10 @@ export function DashboardLiveMap({
   const mapRef = useRef<L.Map | null>(null);
   const teamMarkersRef = useRef<Map<string, L.Marker>>(new Map());
   const peopleMarkersLayerRef = useRef<L.LayerGroup | null>(null);
+  const toleShapeLayerRef = useRef<L.LayerGroup | null>(null);
+  const lastFittedToleRef = useRef<string>("");
   const tileLayerRef = useRef<L.Layer | null>(null);
+  const navigate = useNavigate();
 
   const [mapReady, setMapReady] = useState(false);
   const [mapStyle, setMapStyle] = useState<MapStyleKey>(DEFAULT_MAP_STYLE);
@@ -364,10 +372,21 @@ export function DashboardLiveMap({
 
   const [filterStatus, setFilterStatus] = useState<"all" | "pending" | "done">("all");
   const [wardFilter, setWardFilter] = useState<string>(selectedWard || "all");
+  const [toleFilter, setToleFilter] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedPerson, setSelectedPerson] = useState<CustomerMapPin | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [legendOpenLeft, setLegendOpenLeft] = useState(false);
+
+  // Distinct toles for selected ward
+  const toleOptions = useMemo(() => {
+    const src =
+      wardFilter === "all"
+        ? people
+        : people.filter((p) => p.ward === wardFilter);
+    const toles = new Set(src.map((p) => p.tole?.trim()).filter((t): t is string => Boolean(t)));
+    return Array.from(toles).sort();
+  }, [people, wardFilter]);
 
   // Proximity threshold to consider driver/collector "reaching that place" (meters)
   const REACHED_THRESHOLD_METERS = 75;
@@ -387,7 +406,11 @@ export function DashboardLiveMap({
     const activePlans = plans;
 
     return people
-      .filter((p) => wardFilter === "all" || p.ward === wardFilter)
+      .filter(
+        (p) =>
+          (wardFilter === "all" || p.ward === wardFilter) &&
+          (toleFilter === "all" || (p.tole?.trim() ?? "") === toleFilter),
+      )
       .map((p) => {
         const loc = resolveCustomerLocation(p);
         const k = `${p.ward}:${p.card}`;
@@ -438,7 +461,7 @@ export function DashboardLiveMap({
           nearestWorkerDistance: minDistance,
         };
       });
-  }, [people, trips, receipts, plans, selectedWard, currentYear, currentMonth, members]);
+  }, [people, trips, receipts, plans, wardFilter, toleFilter, currentYear, currentMonth, members]);
 
   // Filtered customers for map display
   const filteredCustomers = useMemo(() => {
@@ -471,6 +494,24 @@ export function DashboardLiveMap({
     });
   }, [customersWithStatus, activeTab, filterStatus, searchQuery]);
 
+  // Homes inside the selected tole — source of the tole shape. Built from
+  // customersWithStatus (ward + tole only) so search/status filters never
+  // distort the outline.
+  const toleShape: ToleShape | null = useMemo(() => {
+    if (toleFilter === "all") return null;
+    if (customersWithStatus.length === 0) return null;
+    return buildToleShape(
+      customersWithStatus.map((c) => ({
+        card: c.card,
+        ward: c.ward,
+        name: c.name,
+        lat: c.displayLat,
+        lng: c.displayLng,
+        dueAmount: c.dueAmount,
+      })),
+    );
+  }, [customersWithStatus, toleFilter]);
+
   // 2. Leaflet map initialization
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
@@ -498,6 +539,8 @@ export function DashboardLiveMap({
 
     return () => {
       setMapReady(false);
+      toleShapeLayerRef.current = null;
+      lastFittedToleRef.current = "";
       if (tileLayerRef.current) {
         tileLayerRef.current = null;
       }
@@ -753,6 +796,38 @@ export function DashboardLiveMap({
     });
   }, [filteredCustomers, selectedPerson, activeTab]);
 
+  // 4b. Selected tole shape: blue house-to-house chain, hull outline and the
+  // amount-to-collect tag popping out of the middle of the shape.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (toleShapeLayerRef.current) {
+      map.removeLayer(toleShapeLayerRef.current);
+      toleShapeLayerRef.current = null;
+    }
+
+    if (!toleShape) {
+      lastFittedToleRef.current = "";
+      return;
+    }
+
+    toleShapeLayerRef.current = createToleShapeLayer(map, toleShape, {
+      amountText: `संकलन बाँकी ${money(toleShape.totalDue)}`,
+    });
+
+    // Fit the view once per tole selection so unrelated re-renders don't
+    // keep dragging the map around.
+    const fitKey = `${wardFilter}:${toleFilter}`;
+    if (lastFittedToleRef.current !== fitKey && toleShape.points.length > 0) {
+      lastFittedToleRef.current = fitKey;
+      map.fitBounds(L.latLngBounds(toleShape.points), {
+        padding: [60, 60],
+        maxZoom: 16,
+      });
+    }
+  }, [toleShape, wardFilter, toleFilter, mapReady]);
+
   // 5. Subscribe to Supabase Realtime channel for live team members
   useTeamLocationSubscribe(userId ?? null, setMembers);
 
@@ -861,7 +936,7 @@ export function DashboardLiveMap({
           )}
 
           {/* Perspective Selector (Driver / Collector / All) */}
-          <div className="flex rounded-lg border bg-muted p-0.5 text-xs font-bold">
+          <div className="flex flex-wrap rounded-lg border bg-muted p-0.5 text-xs font-bold max-w-full">
             <button
               type="button"
               onClick={() => setActiveTab("all")}
@@ -899,13 +974,28 @@ export function DashboardLiveMap({
 
           {/* Ward Filter */}
           <SearchSelect
-            className="w-40"
+            className="w-full sm:w-40"
             value={wardFilter}
-            onChange={(v) => setWardFilter(v)}
+            onChange={(v) => {
+              setWardFilter(v);
+              setToleFilter("all");
+            }}
             placeholder="सबै वडा (All Wards)"
             options={[
               { value: "all", label: "सबै वडा (All Wards)" },
               ...Array.from({ length: 16 }, (_, i) => ({ value: String(i + 1), label: `वडा नं. ${i + 1}` })),
+            ]}
+          />
+
+          {/* Tole Filter */}
+          <SearchSelect
+            className="w-full sm:w-40"
+            value={toleFilter}
+            onChange={(v) => setToleFilter(v)}
+            placeholder="सबै टोल (All Toles)"
+            options={[
+              { value: "all", label: "सबै टोल (All Toles)" },
+              ...toleOptions.map((t) => ({ value: t, label: t })),
             ]}
           />
 
@@ -1156,8 +1246,9 @@ export function DashboardLiveMap({
       >
         <div ref={mapContainerRef} className="h-full w-full bg-muted" />
 
-        {/* Legend Overlay — collapsed by default, click to open */}
-        {!legendOpenLeft && (
+        {/* Legend Overlay — collapsed by default, click to open.
+            Hidden while the tole panel occupies the same corner. */}
+        {!legendOpenLeft && !toleShape && (
           <button
             type="button"
             onClick={() => setLegendOpenLeft(true)}
@@ -1167,7 +1258,7 @@ export function DashboardLiveMap({
             <MapPin className="size-4 text-success" />
           </button>
         )}
-        {legendOpenLeft && (
+        {legendOpenLeft && !toleShape && (
           <div className="absolute top-3 left-3 z-[800] rounded-lg bg-card/95 backdrop-blur-md p-2.5 pl-6 shadow-lg border border-border/80 text-[11px] max-w-[220px]">
             <button
               type="button"
@@ -1201,6 +1292,72 @@ export function DashboardLiveMap({
                 <span>गाडी आइकन: प्रत्यक्ष GPS स्थान</span>
               </div>
             </div>
+          </div>
+        )}
+
+        {/* Selected tole panel: total amount to collect + top-10 homes to pay.
+            The amount also floats on the shape as a blue tag; clicking a row
+            leaves the dashboard and opens the receipt screen for that home. */}
+        {toleShape && (
+          <div className="absolute top-3 left-3 z-[810] w-[250px] max-h-[85%] overflow-y-auto rounded-lg border border-primary/40 bg-card/95 p-2.5 text-[11px] shadow-lg backdrop-blur-md">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-1 font-bold text-foreground">
+                <Wallet className="size-3.5 shrink-0 text-destructive" />
+                <span className="truncate">टोल: {toleFilter}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setToleFilter("all")}
+                className="rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                title="टोल छान्न बन्द गर्नुहोस्"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="mb-2 flex items-center justify-between rounded-lg border border-destructive/20 bg-destructive/10 px-2 py-1.5">
+              <span className="font-semibold text-muted-foreground">संकलन बाँकी</span>
+              <span className="font-mono font-extrabold text-destructive">
+                {money(toleShape.totalDue)}
+              </span>
+            </div>
+
+            <div className="mb-1.5 font-bold text-foreground">शीर्ष १० बक्यौता घर</div>
+
+            {toleShape.topHomes.length === 0 ? (
+              <div className="rounded-md border border-success/20 bg-success/10 px-2 py-2 text-center font-semibold text-success">
+                ✓ यो टोलका सबै घर चुक्ता छन्
+              </div>
+            ) : (
+              <div className="space-y-1">
+                {toleShape.topHomes.map((h, i) => (
+                  <button
+                    key={`${h.ward}-${h.card}`}
+                    type="button"
+                    onClick={() => navigate({ to: "/", search: { card: h.card, ward: h.ward } })}
+                    className="flex w-full items-center gap-2 rounded-md border border-border/60 bg-background/70 px-2 py-1.5 text-left transition-colors hover:border-primary/50 hover:bg-primary/10"
+                    title="रसिद काट्न खोल्नुहोस् (Open new receipt)"
+                  >
+                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[10px] font-extrabold text-primary">
+                      {i + 1}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-bold text-foreground">{h.name}</span>
+                      <span className="block text-[10px] text-muted-foreground">
+                        कार्ड {h.card} • वडा {h.ward}
+                      </span>
+                    </span>
+                    <span className="shrink-0 font-mono font-bold text-destructive">
+                      {money(h.dueAmount)}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            <p className="mt-1.5 text-[10px] text-muted-foreground">
+              घरमा क्लिक गरेर सीधै रसिद काट्नुहोस् →
+            </p>
           </div>
         )}
 

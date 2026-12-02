@@ -10,6 +10,7 @@ import {
   uploadLocalityPhoto,
   deleteLocalityPhoto,
   getLocalityPhoto,
+  bulkRenameTole,
 } from "@/lib/workspace.functions";
 import { BUSINESS_NATURES, natureEmoji } from "@/lib/nature";
 import {
@@ -41,6 +42,7 @@ import {
   Eye,
   BookOpen,
   Printer,
+  ArrowRightLeft,
 } from "lucide-react";
 import { LocationMap } from "@/components/location-map";
 import { PhotoLightbox } from "@/components/photo-lightbox";
@@ -387,6 +389,14 @@ function Masters() {
     description: "",
   });
   const [savingPlan, setSavingPlan] = useState(false);
+
+  // Tole Merge / Rename state
+  const bulkRenameToleFn = useServerFn(bulkRenameTole);
+  const [toleMergeOpen, setToleMergeOpen] = useState(false);
+  const [selectedSourceToles, setSelectedSourceToles] = useState<string[]>([]);
+  const [targetToleName, setTargetToleName] = useState("");
+  const [mergingTole, setMergingTole] = useState(false);
+  const [toleMergeMsg, setToleMergeMsg] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   // Opening dues state (for the modal form UI)
   const [openingDueFY, setOpeningDueFY] = useState<number>(2082);
@@ -894,9 +904,26 @@ function Masters() {
           </div>
           <span className="text-sm text-muted-foreground">{people.length} people</span>
         </div>
-        <Button onClick={handleOpenAdd} disabled={!signedIn}>
-          <Plus className="mr-1 size-4" /> नयाँ ग्राहक थप्नुहोस् (Add Person)
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!signedIn}
+            onClick={() => {
+              setSelectedSourceToles([]);
+              setTargetToleName("");
+              setToleMergeMsg(null);
+              setToleMergeOpen(true);
+            }}
+            className="gap-1.5"
+          >
+            <ArrowRightLeft className="size-4" />
+            <span>टोल मिलाउनुहोस् (Merge Tole)</span>
+          </Button>
+          <Button onClick={handleOpenAdd} disabled={!signedIn}>
+            <Plus className="mr-1 size-4" /> नयाँ ग्राहक थप्नुहोस् (Add Person)
+          </Button>
+        </div>
       </div>
 
       <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
@@ -2961,6 +2988,240 @@ function Masters() {
           receipts={query.data?.receipts ?? []}
           onClose={() => setViewingCardPerson(null)}
         />
+      )}
+
+      {/* Tole Merge / Rename Modal */}
+      {toleMergeOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !mergingTole) setToleMergeOpen(false);
+          }}
+        >
+          <div className="w-full max-w-lg rounded-2xl border bg-card p-5 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-start justify-between gap-3 border-b pb-3">
+              <div>
+                <h2 className="text-base font-extrabold text-foreground flex items-center gap-2">
+                  <ArrowRightLeft className="size-4 text-primary" />
+                  <span>टोल मर्ज / नाम सच्याउनुहोस् (Merge & Rename Toles)</span>
+                </h2>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  ग्राहक र रसिदहरूमा भएका गलत वा दोहोरिएका टोल नामहरूलाई एकै क्लिकमा सच्याउनुहोस्।
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={mergingTole}
+                onClick={() => setToleMergeOpen(false)}
+                className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                <X className="size-5" />
+              </button>
+            </div>
+
+            {(() => {
+              const allPeopleList = query.data?.people ?? [];
+              const allReceiptsList = query.data?.receipts ?? [];
+              const toleMap = new Map<string, { customers: number; receipts: number }>();
+              for (const p of allPeopleList) {
+                const t = p.tole?.trim();
+                if (!t) continue;
+                const entry = toleMap.get(t) ?? { customers: 0, receipts: 0 };
+                entry.customers += 1;
+                toleMap.set(t, entry);
+              }
+              for (const r of allReceiptsList) {
+                const t = r.tole?.trim();
+                if (!t) continue;
+                const entry = toleMap.get(t) ?? { customers: 0, receipts: 0 };
+                entry.receipts += 1;
+                toleMap.set(t, entry);
+              }
+              const distinctToles = Array.from(toleMap.entries()).sort((a, b) =>
+                a[0].localeCompare(b[0]),
+              );
+              const selectedStats = selectedSourceToles.reduce(
+                (acc, t) => {
+                  const s = toleMap.get(t);
+                  return {
+                    customers: acc.customers + (s?.customers ?? 0),
+                    receipts: acc.receipts + (s?.receipts ?? 0),
+                  };
+                },
+                { customers: 0, receipts: 0 },
+              );
+
+              return (
+                <div className="mt-4 space-y-4">
+                  {/* Source Toles */}
+                  <div>
+                    <div className="flex items-center justify-between mb-1.5">
+                      <label className="text-xs font-bold text-foreground">
+                        १. परिवर्तन गर्नुपर्ने टोलहरू छान्नुहोस् ({distinctToles.length} टोल भेटियो):
+                      </label>
+                      {selectedSourceToles.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedSourceToles([])}
+                          className="text-[11px] font-semibold text-muted-foreground hover:text-foreground"
+                        >
+                          सबै हटाउनुहोस्
+                        </button>
+                      )}
+                    </div>
+                    {distinctToles.length === 0 ? (
+                      <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
+                        कुनै टोल फेला परेन।
+                      </p>
+                    ) : (
+                      <div className="max-h-52 overflow-y-auto divide-y rounded-lg border bg-background">
+                        {distinctToles.map(([tName, counts]) => {
+                          const checked = selectedSourceToles.includes(tName);
+                          return (
+                            <label
+                              key={tName}
+                              className={`flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs transition-colors ${
+                                checked ? "bg-primary/10 font-bold" : "hover:bg-accent/50"
+                              }`}
+                            >
+                              <span className="flex items-center gap-2 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setSelectedSourceToles((prev) =>
+                                      prev.includes(tName)
+                                        ? prev.filter((x) => x !== tName)
+                                        : [...prev, tName],
+                                    )
+                                  }
+                                  className="accent-primary"
+                                />
+                                <span className="truncate">{tName}</span>
+                              </span>
+                              <span className="shrink-0 text-[11px] text-muted-foreground font-mono">
+                                {counts.customers} ग्राहक · {counts.receipts} रसिद
+                              </span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Target Tole Name */}
+                  <div>
+                    <label className="block text-xs font-bold text-foreground mb-1">
+                      २. नयाँ / सही टोलको नाम (Target Tole Name) *
+                    </label>
+                    <input
+                      type="text"
+                      value={targetToleName}
+                      onChange={(e) => setTargetToleName(e.target.value)}
+                      placeholder="उदा: Santinagar वा Krishnanagar"
+                      maxLength={80}
+                      className="w-full rounded-lg border bg-background px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none"
+                    />
+                    {distinctToles.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {distinctToles.slice(0, 8).map(([tName]) => (
+                          <button
+                            key={tName}
+                            type="button"
+                            onClick={() => setTargetToleName(tName)}
+                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors ${
+                              targetToleName === tName
+                                ? "border-primary bg-primary text-primary-foreground"
+                                : "bg-muted/50 text-foreground hover:bg-accent"
+                            }`}
+                          >
+                            {tName}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Preview */}
+                  {selectedSourceToles.length > 0 && targetToleName.trim() && (
+                    <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 text-xs text-foreground">
+                      <span className="font-bold text-primary">
+                        {selectedSourceToles.length} टोल ({selectedStats.customers} ग्राहक र{" "}
+                        {selectedStats.receipts} रसिद)
+                      </span>{" "}
+                      → <b>"{targetToleName.trim()}"</b> मा परिवर्तन हुनेछ।
+                    </div>
+                  )}
+
+                  {toleMergeMsg && (
+                    <div
+                      className={`rounded-lg border p-2.5 text-xs font-semibold ${
+                        toleMergeMsg.type === "ok"
+                          ? "border-success/40 bg-success/10 text-success"
+                          : "border-destructive/40 bg-destructive/10 text-destructive"
+                      }`}
+                    >
+                      {toleMergeMsg.text}
+                    </div>
+                  )}
+
+                  <div className="flex items-center justify-end gap-2 border-t pt-3">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={mergingTole}
+                      onClick={() => setToleMergeOpen(false)}
+                    >
+                      बन्द गर्नुहोस्
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={
+                        mergingTole ||
+                        selectedSourceToles.length === 0 ||
+                        !targetToleName.trim()
+                      }
+                      onClick={async () => {
+                        setMergingTole(true);
+                        setToleMergeMsg(null);
+                        try {
+                          const res = await bulkRenameToleFn({
+                            data: {
+                              fromToles: selectedSourceToles,
+                              toTole: targetToleName.trim(),
+                            },
+                          });
+                          await queryClient.invalidateQueries();
+                          setSelectedSourceToles([]);
+                          setToleMergeMsg({
+                            type: "ok",
+                            text: `✓ सफलतापूर्वक अपडेट भयो: ${res.customersUpdated} ग्राहक र ${res.receiptsUpdated} रसिद "${targetToleName.trim()}" मा सारियो।`,
+                          });
+                        } catch (err) {
+                          setToleMergeMsg({
+                            type: "err",
+                            text:
+                              err instanceof Error
+                                ? err.message
+                                : "टोल अपडेट गर्न सकिएन। पुनः प्रयास गर्नुहोस्।",
+                          });
+                        } finally {
+                          setMergingTole(false);
+                        }
+                      }}
+                    >
+                      {mergingTole
+                        ? "अपडेट हुँदैछ…"
+                        : "सबै अपडेट गर्नुहोस् (Merge / Rename)"}
+                    </Button>
+                  </div>
+                </div>
+              );
+            })()}
+          </div>
+        </div>
       )}
     </WorkspacePage>
   );

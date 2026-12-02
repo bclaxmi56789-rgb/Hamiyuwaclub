@@ -50,6 +50,13 @@ export const APP_NAV_PAGES: AppNavPage[] = [
     description: "क्लब सदस्य, कर्मचारी र मासिक तलब सिट",
   },
   {
+    path: "/attendance",
+    label: "Attendance (QR)",
+    nepaliLabel: "हाजिरी (QR Attendance)",
+    category: "MASTER SETUP",
+    description: "QR स्क्यानबाट कर्मचारी तथा सदस्यको दैनिक इन/आउट हाजिरी",
+  },
+  {
     path: "/plans",
     label: "Plan Master",
     nepaliLabel: "योजना तथा दर रेट",

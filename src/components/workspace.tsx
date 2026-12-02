@@ -99,7 +99,7 @@ export function WorkspacePage({
   const readOnly = isPageReadOnly(path);
 
   return (
-    <main className="mx-auto w-full max-w-[1600px] px-5 py-7 sm:px-8">
+    <main className="mx-auto w-full min-w-0 max-w-[1600px] overflow-x-hidden px-3.5 py-5 sm:px-8 sm:py-7">
       <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-extrabold text-ink flex items-center gap-2">

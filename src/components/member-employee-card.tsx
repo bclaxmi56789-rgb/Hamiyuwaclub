@@ -106,7 +106,7 @@ export function MemberEmployeeCard({ target, onClose }: MemberEmployeeCardProps)
 
   const config = useAppConfig();
   const [printSize, setPrintSize] = useState<PrintSize>("sticker");
-  const qrCanvasRef = useRef<HTMLCanvasElement>(null);
+  const [qrPreviewUrl, setQrPreviewUrl] = useState<string>("");
   const barcodeSvgRef = useRef<SVGSVGElement>(null);
 
   const cardId = isMember
@@ -119,48 +119,27 @@ export function MemberEmployeeCard({ target, onClose }: MemberEmployeeCardProps)
   const status = isMember ? member?.status || "active" : employee?.status || "active";
   const isMainMember = isMember && (member?.category || "main") === "main";
 
-  // Build QR payload
-  const qrPayload = JSON.stringify(
-    isMember
-      ? {
-          type: "CLUB_MEMBER",
-          id: cardId,
-          name: displayName,
-          designation,
-          category: isMainMember ? "Main Member (मुख्य सदस्य)" : "Others (अन्य सदस्य)",
-          phone,
-          address: member?.address || "",
-          fee: member?.membership_fee || 0,
-          status,
-          org: config.entity_name || "Hami Yuwa Club",
-        }
-      : {
-          type: "STAFF_EMPLOYEE",
-          id: cardId,
-          name: displayName,
-          designation,
-          phone,
-          pan: employee?.pan || "",
-          qualification: employee?.qualification || "",
-          joined: employee?.joining_date || "",
-          status,
-          org: config.entity_name || "Hami Yuwa Club",
-        },
-  );
+  // Build compact QR payload so the QR matrix stays clean, uncrowded, and fast to scan
+  const qrPayload = JSON.stringify({
+    type: isMember ? "CLUB_MEMBER" : "STAFF_EMPLOYEE",
+    id: cardId,
+    name: displayName,
+    designation,
+  });
 
   useEffect(() => {
     let cancelled = false;
     const generateCodes = async () => {
       try {
         const QRCode = await import("qrcode");
-        const canvas = qrCanvasRef.current;
-        if (canvas && !cancelled) {
-          await QRCode.toCanvas(canvas, qrPayload, {
-            width: 220,
-            margin: 1,
-            color: { dark: "#0f172a", light: "#ffffff" },
-            errorCorrectionLevel: "M" as const,
-          });
+        const dataUrl = await QRCode.toDataURL(qrPayload, {
+          width: 320,
+          margin: 2,
+          color: { dark: "#0f172a", light: "#ffffff" },
+          errorCorrectionLevel: "M" as const,
+        });
+        if (!cancelled) {
+          setQrPreviewUrl(dataUrl);
         }
 
         const JsBarcode = (await import("jsbarcode")).default;
@@ -563,8 +542,16 @@ export function MemberEmployeeCard({ target, onClose }: MemberEmployeeCardProps)
               </div>
 
               {/* Dynamic QR & Barcode Container */}
-              <div className="pt-2 flex flex-col items-center justify-center gap-1 bg-muted/40 rounded-xl p-2.5 border border-border">
-                <canvas ref={qrCanvasRef} className="size-24 rounded bg-white p-1 shadow-2xs" />
+              <div className="pt-2 flex flex-col items-center justify-center gap-1.5 bg-muted/40 rounded-xl p-3 border border-border">
+                {qrPreviewUrl ? (
+                  <img
+                    src={qrPreviewUrl}
+                    alt={`QR Code for ${displayName}`}
+                    className="size-32 aspect-square object-contain rounded bg-white p-1 shadow-2xs"
+                  />
+                ) : (
+                  <div className="size-32 rounded bg-muted animate-pulse" />
+                )}
                 <svg ref={barcodeSvgRef} className="max-w-[180px] h-8" />
                 <span className="text-[10px] font-mono font-bold text-muted-foreground">{cardId}</span>
               </div>

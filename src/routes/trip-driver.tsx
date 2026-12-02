@@ -62,6 +62,8 @@ import {
 } from "@/lib/geo";
 import { natureEmoji } from "@/lib/nature";
 import { CustomerPhotoButton } from "@/components/customer-photo-button";
+import { buildToleShape, type ToleShape } from "@/lib/tole-shape";
+import { createToleShapeLayer } from "@/lib/tole-shape-layer";
 
 export const Route = createFileRoute("/trip-driver")({
   ssr: false,
@@ -109,6 +111,8 @@ function TripDriverPage() {
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
   const routeLineRef = useRef<L.Polyline | null>(null);
   const trailLineRef = useRef<L.Polyline | null>(null);
+  const toleShapeLayerRef = useRef<L.LayerGroup | null>(null);
+  const lastFittedToleRef = useRef<string>("");
   const driverMarkerRef = useRef<L.Marker | null>(null);
   const watchIdRef = useRef<number | null>(null);
   const tileLayerRef = useRef<L.Layer | null>(null);
@@ -451,6 +455,24 @@ function TripDriverPage() {
     });
   }, [customers, selectedTole, filterComplete, searchQuery]);
 
+  // Homes inside the selected tole — source of the tole shape on the map.
+  // Ignores search / "बाँकी मात्र" style filters so the outline stays stable.
+  const toleShape: ToleShape | null = useMemo(() => {
+    if (selectedTole === "all") return null;
+    const homes = customers.filter((c) => (c.tole?.trim() ?? "") === selectedTole);
+    if (homes.length === 0) return null;
+    return buildToleShape(
+      homes.map((c) => ({
+        card: c.card,
+        ward: c.ward,
+        name: c.name,
+        lat: c.displayLat,
+        lng: c.displayLng,
+        dueAmount: 0,
+      })),
+    );
+  }, [customers, selectedTole]);
+
   const stats = useMemo(() => {
     const red = customers.filter((c) => c.done === 0).length;
     const orange = customers.filter((c) => c.inProgress).length;
@@ -511,6 +533,8 @@ function TripDriverPage() {
       markersLayerRef.current = null;
       routeLineRef.current = null;
       trailLineRef.current = null;
+      toleShapeLayerRef.current = null;
+      lastFittedToleRef.current = "";
       driverMarkerRef.current = null;
       teamMemberMarkersRef.current.clear();
       setMapReady(0);
@@ -799,6 +823,36 @@ function TripDriverPage() {
       markersLayer.addLayer(marker);
     });
   }, [filteredCustomers, selectedCustomer, mapReady]);
+
+  // Selected tole shape: blue house-to-house chain + hull outline (driver map
+  // shows no amount tag — that's for the collection & dashboard maps).
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (toleShapeLayerRef.current) {
+      map.removeLayer(toleShapeLayerRef.current);
+      toleShapeLayerRef.current = null;
+    }
+
+    if (!toleShape) {
+      lastFittedToleRef.current = "";
+      return;
+    }
+
+    toleShapeLayerRef.current = createToleShapeLayer(map, toleShape);
+
+    // Fit the view once per tole selection so unrelated re-renders don't
+    // keep dragging the map around.
+    const fitKey = `${selectedWard}:${selectedTole}`;
+    if (lastFittedToleRef.current !== fitKey && toleShape.points.length > 0) {
+      lastFittedToleRef.current = fitKey;
+      map.fitBounds(L.latLngBounds(toleShape.points), {
+        padding: [70, 70],
+        maxZoom: 16,
+      });
+    }
+  }, [toleShape, selectedWard, selectedTole, mapReady]);
 
   // Route line principal → selected customer's home
   useEffect(() => {

@@ -284,6 +284,17 @@ export function useAppConfig(): AppConfig {
 // Agentic AI Utilities (Gemini, OpenRouter, OpenAI)
 // ─────────────────────────────────────────────
 
+/** HTTP header values must be ISO-8859-1; strip non-ASCII (e.g. Nepali text) before sending. */
+function headerSafe(value: string | undefined, fallback: string): string {
+  const safe = (value || "").replace(/[^\x20-\x7E]/g, "").trim();
+  return safe || fallback;
+}
+
+/** API keys must also be ASCII-only to avoid fetch header errors. */
+function apiKeySafe(value: string | undefined): string {
+  return (value || "").replace(/[^\x20-\x7E]/g, "").trim();
+}
+
 export interface ScannedBillData {
   vendor_name?: string;
   pan_vat?: string;
@@ -400,7 +411,7 @@ export async function testAIConnection(
 ): Promise<{ success: boolean; message: string }> {
   try {
     if (config.ai_provider === "gemini") {
-      const apiKey = config.gemini_api_key.trim();
+      const apiKey = apiKeySafe(config.gemini_api_key);
       if (!apiKey) return { success: false, message: "Gemini API Key खाली छ।" };
       const model = (config.gemini_model || "gemini-3.8-flash").replace(/^models\//, "");
 
@@ -444,7 +455,7 @@ export async function testAIConnection(
       }
       return { success: true, message: `Google Gemini (${model}) जडान सफल भयो!` };
     } else if (config.ai_provider === "openrouter") {
-      const apiKey = config.openrouter_api_key.trim();
+      const apiKey = apiKeySafe(config.openrouter_api_key);
       if (!apiKey) return { success: false, message: "OpenRouter API Key खाली छ।" };
 
       const candidateModels = Array.from(
@@ -460,7 +471,7 @@ export async function testAIConnection(
               "Content-Type": "application/json",
               Authorization: `Bearer ${apiKey}`,
               "HTTP-Referer": "https://hamiyuwaclub.org",
-              "X-Title": config.entity_name || "Sangstha AI",
+              "X-Title": headerSafe(config.entity_name, "Sangstha AI"),
             },
             body: JSON.stringify({
               model,
@@ -491,7 +502,7 @@ export async function testAIConnection(
       }
       return { success: false, message: `OpenRouter जडान असफल: ${lastError}` };
     } else if (config.ai_provider === "openai") {
-      const apiKey = config.openai_api_key.trim();
+      const apiKey = apiKeySafe(config.openai_api_key);
       if (!apiKey) return { success: false, message: "OpenAI API Key खाली छ।" };
       const model = config.openai_model || "gpt-4o-mini";
       const res = await fetch("https://api.openai.com/v1/chat/completions", {
@@ -613,11 +624,9 @@ Rules:
   for (const provider of providers) {
     try {
       if (provider === "openrouter") {
-        const apiKey = (
-          config.openrouter_api_key?.trim() ||
-          vault.openrouter_api_key?.trim() ||
-          USER_OPENROUTER_KEY
-        ).trim();
+        const apiKey = apiKeySafe(
+          config.openrouter_api_key || vault.openrouter_api_key || USER_OPENROUTER_KEY,
+        );
         if (!apiKey) continue;
         const activeModel = config.openrouter_model || vault.openrouter_model;
         const candidateModels = Array.from(
@@ -633,7 +642,7 @@ Rules:
                 "Content-Type": "application/json",
                 Authorization: `Bearer ${apiKey}`,
                 "HTTP-Referer": "https://hamiyuwaclub.org",
-                "X-Title": config.entity_name || "Sangstha AI",
+                "X-Title": headerSafe(config.entity_name, "Sangstha AI"),
               },
               body: JSON.stringify({
                 model,
@@ -664,7 +673,7 @@ Rules:
           }
         }
       } else if (provider === "gemini") {
-        const apiKey = (config.gemini_api_key?.trim() || vault.gemini_api_key?.trim()).trim();
+        const apiKey = apiKeySafe(config.gemini_api_key || vault.gemini_api_key);
         if (!apiKey) continue;
         const candidateModels = Array.from(
           new Set(
@@ -714,7 +723,7 @@ Rules:
           }
         }
       } else if (provider === "openai") {
-        const apiKey = config.openai_api_key.trim();
+        const apiKey = apiKeySafe(config.openai_api_key);
         if (!apiKey) continue;
         const model = config.openai_model || "gpt-4o-mini";
         const dataUrl = `data:${mimeType};base64,${base64Data}`;
@@ -845,11 +854,9 @@ ${agendaBlock || "—"}
   for (const provider of providers) {
     try {
       if (provider === "openrouter") {
-        const apiKey = (
-          config.openrouter_api_key?.trim() ||
-          vault.openrouter_api_key?.trim() ||
-          USER_OPENROUTER_KEY
-        ).trim();
+        const apiKey = apiKeySafe(
+          config.openrouter_api_key || vault.openrouter_api_key || USER_OPENROUTER_KEY,
+        );
         if (!apiKey) continue;
         const candidateModels = Array.from(
           new Set(
@@ -868,7 +875,7 @@ ${agendaBlock || "—"}
                 "Content-Type": "application/json",
                 Authorization: `Bearer ${apiKey}`,
                 "HTTP-Referer": "https://hamiyuwaclub.org",
-                "X-Title": config.entity_name || "Sangstha AI",
+                "X-Title": headerSafe(config.entity_name, "Sangstha AI"),
               },
               body: JSON.stringify({
                 model,
@@ -886,7 +893,7 @@ ${agendaBlock || "—"}
           }
         }
       } else if (provider === "gemini") {
-        const apiKey = config.gemini_api_key.trim();
+        const apiKey = apiKeySafe(config.gemini_api_key);
         if (!apiKey) continue;
         const candidateModels = Array.from(
           new Set(
@@ -919,7 +926,7 @@ ${agendaBlock || "—"}
           }
         }
       } else if (provider === "openai") {
-        const apiKey = config.openai_api_key.trim();
+        const apiKey = apiKeySafe(config.openai_api_key);
         if (!apiKey) continue;
         const model = config.openai_model || "gpt-4o-mini";
         try {
@@ -986,11 +993,9 @@ ${systemContext}
   for (const provider of providers) {
     try {
       if (provider === "openrouter") {
-        const apiKey = (
-          config.openrouter_api_key?.trim() ||
-          vault.openrouter_api_key?.trim() ||
-          USER_OPENROUTER_KEY
-        ).trim();
+        const apiKey = apiKeySafe(
+          config.openrouter_api_key || vault.openrouter_api_key || USER_OPENROUTER_KEY,
+        );
         if (!apiKey) continue;
         const candidateModels = Array.from(
           new Set(
@@ -1009,7 +1014,7 @@ ${systemContext}
                 "Content-Type": "application/json",
                 Authorization: `Bearer ${apiKey}`,
                 "HTTP-Referer": "https://hamiyuwaclub.org",
-                "X-Title": config.entity_name || "Sangstha AI",
+                "X-Title": headerSafe(config.entity_name, "Sangstha AI"),
               },
               body: JSON.stringify({
                 model,
@@ -1031,7 +1036,7 @@ ${systemContext}
           }
         }
       } else if (provider === "gemini") {
-        const apiKey = config.gemini_api_key.trim();
+        const apiKey = apiKeySafe(config.gemini_api_key);
         if (!apiKey) continue;
         const candidateModels = Array.from(
           new Set(
@@ -1086,7 +1091,7 @@ ${systemContext}
           }
         }
       } else if (provider === "openai") {
-        const apiKey = config.openai_api_key.trim();
+        const apiKey = apiKeySafe(config.openai_api_key);
         if (!apiKey) continue;
         const model = config.openai_model || "gpt-4o-mini";
         try {

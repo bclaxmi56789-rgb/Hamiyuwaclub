@@ -745,7 +745,7 @@ function AssetItemForm({
           onChange={handleScanFile}
         />
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="default"
@@ -1701,7 +1701,7 @@ function OpExForm({
           onChange={handleScanFile}
         />
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="default"
@@ -2429,22 +2429,22 @@ function ExpensesPage() {
     tab === "fixed_asset" ? "स्थायी सम्पत्ति" : tab === "item" ? "सामान/वस्तु" : "खर्च (OpEx)";
 
   return (
-    <div className="flex flex-col gap-6 p-5 md:px-8 md:py-7 w-full max-w-[1600px] mx-auto">
+    <div className="flex flex-col gap-6 p-3.5 sm:p-5 md:px-8 md:py-7 w-full min-w-0 max-w-[1600px] mx-auto overflow-x-hidden">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4">
-        <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2">
-            <Receipt className="h-6 w-6 text-primary" />
-            खर्च व्यवस्थापन तथा AI बिल स्क्यानर (Expenses)
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-bold flex items-center gap-2">
+            <Receipt className="h-5 w-5 sm:h-6 sm:w-6 shrink-0 text-primary" />
+            <span>खर्च व्यवस्थापन तथा AI बिल स्क्यानर (Expenses)</span>
           </h1>
-          <p className="text-sm text-muted-foreground mt-1">
+          <p className="text-xs sm:text-sm text-muted-foreground mt-1">
             जम्मा: {np((records || []).length)} रेकर्डहरू • Fixed Assets:{" "}
             {np((records || []).filter((r) => r.expense_type === "fixed_asset").length)} • Items:{" "}
             {np((records || []).filter((r) => r.expense_type === "item").length)} • OpEx:{" "}
             {np((records || []).filter((r) => r.expense_type === "expense").length)}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Link to="/settings">
             <Button variant="outline" size="sm" className="gap-1.5" title="AI र संस्था सेटिङ">
               <Settings className="h-4 w-4" />
@@ -2457,8 +2457,8 @@ function ExpensesPage() {
         </div>
       </div>
 
-      <Tabs value={tab} onValueChange={setTab}>
-        <TabsList className="grid grid-cols-3">
+      <Tabs value={tab} onValueChange={setTab} className="min-w-0">
+        <TabsList className="grid grid-cols-3 w-full max-w-md">
           <TabsTrigger value="fixed_asset" className="gap-1">
             <Building className="h-4 w-4" />
             <span className="hidden sm:inline">स्थायी सम्पत्ति (Fixed Assets)</span>
@@ -2513,7 +2513,7 @@ function ExpensesPage() {
 
       {/* Form Dialog */}
       <Dialog open={showForm} onOpenChange={(o) => !o && setShowForm(false)}>
-        <DialogContent className="max-w-5xl max-h-[90vh] overflow-y-auto">
+        <DialogContent className="w-[calc(100vw-1rem)] max-w-5xl max-h-[90vh] overflow-y-auto overflow-x-hidden p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>
               {editingRecord

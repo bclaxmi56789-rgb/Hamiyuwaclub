@@ -372,13 +372,13 @@ function Dashboard() {
   return (
     <WorkspacePage title="Dashboard">
       {/* Top Banner & Quick Action */}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-gradient-to-r from-success/10 via-info/5 to-transparent p-5">
-        <div>
+      <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-gradient-to-r from-success/10 via-info/5 to-transparent p-4 sm:p-5">
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
-            <span className="flex size-7 items-center justify-center rounded-lg bg-success text-success-foreground shadow-xs">
+            <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-success text-success-foreground shadow-xs">
               <Sparkles className="size-4" />
             </span>
-            <h1 className="text-xl font-black tracking-tight text-foreground sm:text-2xl">
+            <h1 className="text-lg font-black tracking-tight text-foreground sm:text-2xl">
               संस्था समग्र वित्तीय तथा कार्यसम्पादन ड्यासबोर्ड
             </h1>
           </div>
@@ -388,7 +388,7 @@ function Dashboard() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
           <Button
             type="button"
             variant="outline"

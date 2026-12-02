@@ -177,78 +177,118 @@ function MinutesPage() {
   const [search, setSearch] = useState("");
   const [listenId, setListenId] = useState<string | null>(null);
   const [voiceErr, setVoiceErr] = useState("");
+  /** Live (not-yet-final) transcript shown in the field while speaking */
+  const [interim, setInterim] = useState<{ id: string; text: string } | null>(null);
   const recRef = useRef<SpeechRecognitionLike | null>(null);
   const activeIdRef = useRef<string | null>(null);
   const formRef = useRef(form);
   formRef.current = form;
 
-  /** Nepali (ne-NP) speech-to-text: tap mic to start, speak, tap again to finish */
-  const toggleVoice = useCallback((id: string, onChunk: (text: string) => void) => {
-    const win = window as unknown as {
-      SpeechRecognition?: SpeechRecognitionCtor;
-      webkitSpeechRecognition?: SpeechRecognitionCtor;
-    };
-    const Ctor = win.SpeechRecognition || win.webkitSpeechRecognition;
-    if (!Ctor) {
-      setVoiceErr("यो ब्राउजरमा आवाज सुविधा छैन — Chrome वा Edge मा प्रयोग गर्नुहोस्।");
-      return;
-    }
-    // Second tap on same mic = done
-    if (activeIdRef.current === id) {
-      activeIdRef.current = null;
-      recRef.current?.stop();
-      setListenId(null);
-      return;
-    }
+  const stopVoice = useCallback(() => {
     activeIdRef.current = null;
     recRef.current?.stop();
-    const rec = new Ctor();
-    let fromIndex = 0;
-    rec.lang = "ne-NP";
-    rec.continuous = true;
-    rec.interimResults = true;
-    rec.onresult = (e) => {
-      for (let i = fromIndex; i < e.results.length; i++) {
-        const r = e.results[i];
-        if (r.isFinal) {
-          const t = r[0]?.transcript?.trim();
-          if (t) onChunk(t);
-          fromIndex += 1;
-        } else {
-          break;
-        }
+    recRef.current = null;
+    setListenId(null);
+    setInterim(null);
+  }, []);
+
+  /** Displayed field text: committed text + live interim while this mic is active */
+  const liveText = useCallback(
+    (base: string, id: string) => {
+      if (listenId !== id || !interim || interim.id !== id || !interim.text) return base;
+      return base ? `${base} ${interim.text}` : interim.text;
+    },
+    [listenId, interim],
+  );
+
+  /** Nepali (ne-NP) speech-to-text: tap mic to start, speak, tap again to finish */
+  const toggleVoice = useCallback(
+    (id: string, onChunk: (text: string) => void) => {
+      const win = window as unknown as {
+        SpeechRecognition?: SpeechRecognitionCtor;
+        webkitSpeechRecognition?: SpeechRecognitionCtor;
+      };
+      const Ctor = win.SpeechRecognition || win.webkitSpeechRecognition;
+      if (!Ctor) {
+        setVoiceErr("यो ब्राउजरमा आवाज सुविधा छैन — Chrome वा Edge मा प्रयोग गर्नुहोस्।");
+        return;
       }
-    };
-    rec.onerror = () => {
-      // transient (no-speech / network); onend restarts while session active
-    };
-    rec.onend = () => {
+      // Second tap on same mic = done
       if (activeIdRef.current === id) {
-        fromIndex = 0;
-        try {
-          rec.start();
-        } catch {
+        stopVoice();
+        return;
+      }
+      // Switching to another mic — stop previous session first
+      activeIdRef.current = null;
+      recRef.current?.stop();
+      setInterim(null);
+      const rec = new Ctor();
+      let fromIndex = 0;
+      rec.lang = "ne-NP";
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.onresult = (e) => {
+        let interimText = "";
+        for (let i = fromIndex; i < e.results.length; i++) {
+          const r = e.results[i];
+          if (!r) break;
+          if (r.isFinal) {
+            const t = r[0]?.transcript?.trim();
+            if (t) onChunk(t);
+            fromIndex += 1;
+          } else {
+            // First non-final result = live preview while speaking
+            for (let j = 0; j < r.length; j++) interimText += r[j]?.transcript || "";
+            break;
+          }
+        }
+        const live = interimText.trim();
+        setInterim(live ? { id, text: live } : null);
+      };
+      rec.onerror = (e) => {
+        const code = e?.error;
+        // Permission/hardware failures end the session; transient ones restart via onend
+        if (code === "not-allowed" || code === "service-not-allowed" || code === "audio-capture") {
           activeIdRef.current = null;
           recRef.current = null;
           setListenId((cur) => (cur === id ? null : cur));
+          setInterim(null);
+          if (code === "not-allowed" || code === "audio-capture") {
+            setVoiceErr("माइक अनुमति दिइएन — ब्राउजर सेटिङबाट माइक अनुमति दिनुहोस्।");
+          }
         }
-      } else {
-        setListenId((cur) => (cur === id ? null : cur));
+      };
+      rec.onend = () => {
+        if (activeIdRef.current === id) {
+          fromIndex = 0;
+          setInterim(null);
+          try {
+            rec.start();
+          } catch {
+            activeIdRef.current = null;
+            recRef.current = null;
+            setListenId((cur) => (cur === id ? null : cur));
+          }
+        } else {
+          setListenId((cur) => (cur === id ? null : cur));
+          setInterim((cur) => (cur?.id === id ? null : cur));
+        }
+      };
+      activeIdRef.current = id;
+      recRef.current = rec;
+      setVoiceErr("");
+      setListenId(id);
+      try {
+        rec.start();
+      } catch {
+        activeIdRef.current = null;
+        recRef.current = null;
+        setListenId(null);
+        setVoiceErr("माइक सुरु गर्न सकिएन — फेरि प्रयास गर्नुहोस्।");
       }
-    };
-    activeIdRef.current = id;
-    recRef.current = rec;
-    setVoiceErr("");
-    setListenId(id);
-    try {
-      rec.start();
-    } catch {
-      activeIdRef.current = null;
-      recRef.current = null;
-      setListenId(null);
-      setVoiceErr("माइक सुरु गर्न सकिएन — फेरि प्रयास गर्नुहोस्।");
-    }
-  }, []);
+    },
+    [stopVoice],
+  );
 
   const selectedEvent = useMemo(
     () => events.find((ev) => ev.id === form.event_id),
@@ -447,8 +487,7 @@ function MinutesPage() {
         // storage unavailable — list stays in memory
       }
       void queryClient.invalidateQueries({ queryKey: ["minutes_data"] });
-      activeIdRef.current = null;
-      recRef.current?.stop();
+      stopVoice();
       setEditorOpen(false);
     } catch (e) {
       setErr(e instanceof Error && e.message ? e.message : "मिनेट सुरक्षित गर्न सकिएन।");
@@ -667,8 +706,7 @@ function MinutesPage() {
                 size="icon"
                 className="size-8 rounded-lg text-muted-foreground hover:bg-muted"
                 onClick={() => {
-                  activeIdRef.current = null;
-                  recRef.current?.stop();
+                  stopVoice();
                   setEditorOpen(false);
                 }}
               >
@@ -1177,7 +1215,8 @@ function MinutesPage() {
                         </div>
                         <Textarea
                           rows={2}
-                          value={a.text}
+                          value={liveText(a.text, `ag-${a.id}-text`)}
+                          readOnly={listenId === `ag-${a.id}-text`}
                           onChange={(e) => updateAgenda(a.id, { text: e.target.value })}
                           placeholder="बैठकमा छलफल गरिने मूल विषय वा प्रस्ताव यहाँ लेख्नुहोस् (वा आवाजबाट बोल्नुहोस्)…"
                           className="w-full rounded-xl border bg-background px-3 py-2 text-sm leading-relaxed focus-visible:ring-1 focus-visible:ring-primary font-medium"
@@ -1217,7 +1256,8 @@ function MinutesPage() {
                         </div>
                         <Textarea
                           rows={2}
-                          value={a.decision || ""}
+                          value={liveText(a.decision || "", `ag-${a.id}-dec`)}
+                          readOnly={listenId === `ag-${a.id}-dec`}
                           onChange={(e) => updateAgenda(a.id, { decision: e.target.value })}
                           placeholder="उक्त एजेन्डामा बैठकले के निर्णय गर्यो, जिम्मेवारी कसलाई दिइयो र समयसीमा के तोकियो लेख्नुहोस्…"
                           className="w-full rounded-xl border bg-background px-3 py-2 text-sm leading-relaxed focus-visible:ring-1 focus-visible:ring-primary font-medium"
@@ -1287,8 +1327,7 @@ function MinutesPage() {
                 variant="outline"
                 size="sm"
                 onClick={() => {
-                  activeIdRef.current = null;
-                  recRef.current?.stop();
+                  stopVoice();
                   setEditorOpen(false);
                 }}
               >
