@@ -16,7 +16,10 @@ import {
   endTripSession,
   addTripPoints,
   getActiveTripSession,
+  getTripSessions,
+  getLatestTravelledTripPoints,
   type TripSession,
+  type TripPoint,
 } from "@/lib/workspace.functions";
 import { Button } from "@/components/ui/button";
 import {
@@ -24,6 +27,7 @@ import {
   useTeamLocationSubscribe,
   TEAM_ROLE_STYLE,
   type TeamMemberLocation,
+  type TeamConnectionStatus,
 } from "@/lib/team-location";
 import {
   MapPin,
@@ -105,6 +109,8 @@ function TripDriverPage() {
   const endTripSessionFn = useServerFn(endTripSession);
   const addTripPointsFn = useServerFn(addTripPoints);
   const getActiveTripSessionFn = useServerFn(getActiveTripSession);
+  const getTripSessionsFn = useServerFn(getTripSessions);
+  const getLatestTravelledTripPointsFn = useServerFn(getLatestTravelledTripPoints);
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -156,35 +162,32 @@ function TripDriverPage() {
   // ── Live team locations from other workers (collectors etc.) ──────────────
   const [teamMembers, setTeamMembers] = useState<TeamMemberLocation[]>([]);
   const teamMemberMarkersRef = useRef<Map<string, L.Marker>>(new Map());
+  const lastKnownLayerRef = useRef<L.LayerGroup | null>(null);
+  const [realtimeStatus, setRealtimeStatus] = useState<TeamConnectionStatus>("connecting");
+  const [activeTripSessions, setActiveTripSessions] = useState<TripSession[]>([]);
+  const [lastKnownPoints, setLastKnownPoints] = useState<Record<string, TripPoint | null>>({});
+  const toggleLocationTrackingRef = useRef<() => void>(() => {});
   useTeamLocationSubscribe(userId ?? null, setTeamMembers);
 
-  // Compute broadcaster's actual employee name and designation
-  const activeEmployee = employees?.find(
-    (e) =>
-      e.id === activeEmployeeId ||
-      (userEmail && e.name.toLowerCase().includes("nirajan")) ||
-      (userEmail && userEmail.toLowerCase().includes("freefly")),
-  );
+  // Unified identity key shared between broadcaster and self-marker filter
+  const effectiveEmployeeId = activeEmployeeId || "driver";
+  const activeEmployee = employees?.find((e) => e.id === activeEmployeeId);
   const broadcasterName =
-    activeEmployee?.name ||
-    (userEmail?.toLowerCase().includes("freefly")
-      ? "nirajanemployee"
-      : userEmail
-        ? userEmail.split("@")[0]
-        : "चालक");
+    activeEmployee?.name || (userEmail ? userEmail.split("@")[0] : "चालक");
   const broadcasterDesignation = activeEmployee?.designation || "चालक";
 
   // ── Broadcast this driver's live location to the dashboard map ──────────
   const broadcastToDashboard = useTeamLocationBroadcast({
     userId: userId ?? null,
     userEmail: userEmail ?? null,
-    employeeId: activeEmployee?.id || activeEmployeeId || "driver",
+    employeeId: effectiveEmployeeId,
     name: broadcasterName,
     designation: broadcasterDesignation,
     role: "driver",
     tripType: activeTrip?.trip_type,
     tripSessionId: activeTrip?.id,
     active: trackingLocation,
+    onStatusChange: setRealtimeStatus,
   });
 
   // Always keep dashboard updated whenever driver location updates (GPS, click or drag)
@@ -195,6 +198,7 @@ function TripDriverPage() {
   }, [driverLocation, broadcastToDashboard]);
 
   // Resume an unfinished trip session after reload / returning to the tab
+  // and automatically restart live GPS tracking if not already running.
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
@@ -205,6 +209,9 @@ function TripDriverPage() {
           setActiveTrip(session);
           setTripType(session.trip_type);
           setTripStartedAt(new Date(session.started_at).getTime());
+          if (!watchIdRef.current) {
+            toggleLocationTrackingRef.current();
+          }
         }
       } catch {
         // migration not applied yet — ignore
@@ -216,14 +223,56 @@ function TripDriverPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
 
-  // Periodically flush buffered trip points (even when the trail barely moves)
+  // Flush buffered trip points every 5s and immediately when app is backgrounded/hidden
   useEffect(() => {
     if (!activeTrip) return;
     const t = setInterval(() => {
       void flushTripPointsRef.current();
-    }, 20000);
-    return () => clearInterval(t);
+    }, 5000);
+    const flushNow = () => {
+      if (document.visibilityState === "hidden") {
+        void flushTripPointsRef.current();
+      }
+    };
+    const onPageHide = () => {
+      void flushTripPointsRef.current();
+    };
+    document.addEventListener("visibilitychange", flushNow);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener("visibilitychange", flushNow);
+      window.removeEventListener("pagehide", onPageHide);
+    };
   }, [activeTrip]);
+
+  // Poll active trip sessions + last-known GPS points every 8s so Admin viewers
+  // on /trip-driver still see a driver pin even if their phone goes offline.
+  useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
+    const poll = async () => {
+      if (document.hidden) return;
+      try {
+        const [sessData, latest] = await Promise.all([
+          getTripSessionsFn({ data: {} }),
+          getLatestTravelledTripPointsFn(),
+        ]);
+        if (!cancelled) {
+          setActiveTripSessions(sessData.sessions.filter((s) => s.status === "active"));
+          setLastKnownPoints(latest);
+        }
+      } catch {
+        // ignore if migration not applied
+      }
+    };
+    void poll();
+    const t = setInterval(poll, 8000);
+    return () => {
+      cancelled = true;
+      clearInterval(t);
+    };
+  }, [userId, getTripSessionsFn, getLatestTravelledTripPointsFn]);
 
   // Trip duration ticker
   useEffect(() => {
@@ -602,12 +651,12 @@ function TripDriverPage() {
     }
   }, [mapReady, mapStyle]);
 
-  // Render live team members (other workers / collectors) on map
+  // Render live team members (other workers / collectors / drivers) on map
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    const myKey = `${userId}:${activeEmployeeId ?? "driver"}`;
+    const myKey = `${userId}:${effectiveEmployeeId}`;
     const liveIds = new Set(teamMembers.map((m) => m.id || `${m.userId}:${m.role}`));
     for (const [id, marker] of teamMemberMarkersRef.current) {
       if (!liveIds.has(id)) {
@@ -618,7 +667,7 @@ function TripDriverPage() {
 
     teamMembers.forEach((m) => {
       const markerId = m.id || `${m.userId}:${m.role}`;
-      if (markerId === myKey) return; // own marker handled by driverMarkerRef
+      if (markerId === myKey && trackingLocation) return; // own marker handled by driverMarkerRef when GPS is active
 
       const st = TEAM_ROLE_STYLE[m.role] ?? TEAM_ROLE_STYLE.other;
       const stale = Date.now() - m.updatedAt > 90_000;
@@ -670,7 +719,63 @@ function TripDriverPage() {
         teamMemberMarkersRef.current.set(markerId, marker);
       }
     });
-  }, [teamMembers, userId, activeEmployeeId, mapReady]);
+  }, [teamMembers, userId, effectiveEmployeeId, trackingLocation, mapReady]);
+
+  // Render last-known-position pins for active trips whose driver dropped off presence
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    if (lastKnownLayerRef.current) {
+      lastKnownLayerRef.current.clearLayers();
+      lastKnownLayerRef.current = null;
+    }
+
+    const liveEmployeeIds = new Set(
+      teamMembers.map((m) => m.employeeId).filter((v): v is string => Boolean(v)),
+    );
+    const layer = L.layerGroup().addTo(map);
+    lastKnownLayerRef.current = layer;
+
+    activeTripSessions
+      .filter((s) => {
+        if (activeTrip && s.id === activeTrip.id && driverLocation) return false;
+        return !liveEmployeeIds.has(s.employee_id || "");
+      })
+      .forEach((s) => {
+        const p = lastKnownPoints[s.id];
+        if (!p) return;
+        L.marker([p.lat, p.lng], {
+          icon: L.divIcon({
+            className: "",
+            html: `<div style="
+              position:relative; width:40px; height:40px; border-radius:9999px;
+              background:${s.trip_type === "dumping" ? "#d97706" : "#7c3aed"}; color:#fff;
+              display:flex; align-items:center; justify-content:center; font-size:17px;
+              border:3px solid #ffffff; box-shadow:0 3px 10px rgba(0,0,0,0.4);
+            ">🛻
+              <div style="
+                position:absolute; top:-6px; right:-4px; width:14px; height:14px; border-radius:9999px;
+                background:#d97706; border:2px solid #ffffff;"></div>
+            </div>`,
+            iconSize: [40, 40],
+            iconAnchor: [20, 20],
+          }),
+          zIndexOffset: 2000,
+        })
+          .bindTooltip(
+            `<b>${s.employee_name || "चालक"}${s.trip_type === "dumping" ? " — 🗑️ मल फाल्ने" : " — 🚚 संकलन"}</b><br/>
+             <span style="font-size:10px; color:#d97706;">⚠️ अन्तिम थाहा (फोन अफ्लाइन) — ${p.recorded_at ? new Date(p.recorded_at).toLocaleTimeString("en-GB", { hour12: true }) : ""}</span>`,
+            { direction: "top", offset: [0, -24] },
+          )
+          .addTo(layer);
+      });
+
+    if (layer.getLayers().length === 0) {
+      map.removeLayer(layer);
+      lastKnownLayerRef.current = null;
+    }
+  }, [activeTripSessions, lastKnownPoints, teamMembers, activeTrip, driverLocation, mapReady]);
 
   // Driver (principal) marker
   useEffect(() => {
@@ -975,7 +1080,7 @@ function TripDriverPage() {
           buffer.push({ lat, lng, accuracy, recorded_at: new Date().toISOString() });
         }
         setTripPendingPoints(buffer.length);
-        if (buffer.length >= 10) {
+        if (buffer.length >= 3) {
           void flushTripPoints();
         }
       }
@@ -1044,6 +1149,7 @@ function TripDriverPage() {
       { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 },
     );
   };
+  toggleLocationTrackingRef.current = toggleLocationTracking;
 
   const handleStartTrip = async () => {
     setTripSessionErr("");
@@ -1403,6 +1509,23 @@ function TripDriverPage() {
       <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border-2 border-primary/30 bg-primary/5 p-2">
         <span className="text-xs font-extrabold text-primary">
           🛻 ट्रिप:
+        </span>
+
+        <span
+          className={`rounded-full px-2 py-0.5 text-[10px] font-bold border ${
+            realtimeStatus === "live"
+              ? "bg-success/10 border-success/30 text-success"
+              : realtimeStatus === "connecting"
+                ? "bg-warning/10 border-warning/30 text-warning"
+                : "bg-destructive/10 border-destructive/30 text-destructive"
+          }`}
+          title="Supabase Realtime Presence connection status"
+        >
+          {realtimeStatus === "live"
+            ? "🟢 लाइभ जडित"
+            : realtimeStatus === "connecting"
+              ? "🟡 जोडिँदैछ..."
+              : "🔴 अफलाइन"}
         </span>
 
         {!activeTrip ? (

@@ -19,6 +19,12 @@ import { supabase } from "@/integrations/supabase/client";
 const PROJECT_ID = "tjawgszwbozvxqugdnva";
 export const TEAM_LOCATION_CHANNEL = `team-location-${PROJECT_ID}`;
 
+export function getTeamLocationChannel(userId: string | null): string {
+  return userId ? `${TEAM_LOCATION_CHANNEL}-${userId}` : TEAM_LOCATION_CHANNEL;
+}
+
+export type TeamConnectionStatus = "connecting" | "live" | "offline";
+
 export type TeamMemberRole = "collector" | "driver" | "admin" | "other";
 
 export interface TeamMemberLocation {
@@ -70,6 +76,8 @@ interface BroadcastOptions {
   tripSessionId?: string;
   /** Only broadcast while this is true (tracks the GPS-ON state of the page) */
   active: boolean;
+  /** Optional callback to observe Realtime presence connection status */
+  onStatusChange?: (status: TeamConnectionStatus) => void;
 }
 
 /**
@@ -92,8 +100,12 @@ export function useTeamLocationBroadcast({
   tripType,
   tripSessionId,
   active,
+  onStatusChange,
 }: BroadcastOptions): (lat: number, lng: number) => void {
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const channelStatusRef = useRef<TeamConnectionStatus>("offline");
+  const statusCbRef = useRef(onStatusChange);
+  statusCbRef.current = onStatusChange;
 
   const activeRef = useRef(active);
   const prevActiveRef = useRef(active);
@@ -121,27 +133,40 @@ export function useTeamLocationBroadcast({
   const lastFixRef = useRef<TeamMemberLocation | null>(null);
 
   const memberKey = `${userId || userEmail || "worker"}:${employeeId || role}`;
+  const channelName = getTeamLocationChannel(userId);
 
-  // Always join the channel — never tear it down on active change
+  // Always join the tenant-scoped channel — never tear it down on active change
   useEffect(() => {
-    const channel = supabase.channel(TEAM_LOCATION_CHANNEL, {
+    channelStatusRef.current = "connecting";
+    statusCbRef.current?.("connecting");
+
+    const channel = supabase.channel(channelName, {
       config: { presence: { key: memberKey } },
     });
 
     channel.subscribe((status) => {
-      // On reconnect, re-broadcast last known fix if still active
-      if (status === "SUBSCRIBED" && lastFixRef.current && activeRef.current) {
-        void channel.track(lastFixRef.current);
+      if (status === "SUBSCRIBED") {
+        channelStatusRef.current = "live";
+        statusCbRef.current?.("live");
+        // On connect/reconnect, immediately broadcast last known fix if still active
+        if (lastFixRef.current && activeRef.current) {
+          void channel.track(lastFixRef.current);
+        }
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        channelStatusRef.current = "offline";
+        statusCbRef.current?.("offline");
       }
     });
     channelRef.current = channel;
 
     return () => {
+      channelStatusRef.current = "offline";
+      statusCbRef.current?.("offline");
       void channel.untrack();
       void supabase.removeChannel(channel);
       channelRef.current = null;
     };
-  }, [memberKey]);
+  }, [memberKey, channelName]);
 
   // Only untrack when active transitions true → false (GPS deliberately turned off)
   useEffect(() => {
@@ -162,7 +187,7 @@ export function useTeamLocationBroadcast({
       tripType: ttype,
       tripSessionId: tsession,
     } = metaRef.current;
-    if (!channelRef.current) return; // removed activeRef guard — allow broadcast any time channel exists
+    if (!channelRef.current) return;
     const key = `${uid || uemail || "worker"}:${empId || rl}`;
     const fix: TeamMemberLocation = {
       id: key,
@@ -179,7 +204,9 @@ export function useTeamLocationBroadcast({
       updatedAt: Date.now(),
     };
     lastFixRef.current = fix;
-    void channelRef.current.track(fix);
+    if (channelStatusRef.current === "live") {
+      void channelRef.current.track(fix);
+    }
   }, []);
 
   return broadcast;
@@ -201,11 +228,16 @@ export function useTeamLocationSubscribe(
   cbRef.current = onMembers;
 
   const viewerKey = useRef(`viewer-${Math.random().toString(36).slice(2, 8)}`).current;
+  const channelName = getTeamLocationChannel(userId);
 
   useEffect(() => {
+    if (!userId) {
+      cbRef.current([]);
+      return;
+    }
     let cancelled = false;
 
-    const channel = supabase.channel(TEAM_LOCATION_CHANNEL, {
+    const channel = supabase.channel(channelName, {
       config: { presence: { key: viewerKey } },
     });
 
@@ -235,5 +267,5 @@ export function useTeamLocationSubscribe(
       cancelled = true;
       void supabase.removeChannel(channel);
     };
-  }, [viewerKey]);
+  }, [viewerKey, channelName, userId]);
 }
