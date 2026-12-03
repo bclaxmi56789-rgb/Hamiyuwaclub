@@ -26,7 +26,13 @@ import "leaflet/dist/leaflet.css";
 import { maplibreGL } from "@maplibre/maplibre-gl-leaflet";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { useServerFn } from "@tanstack/react-start";
-import { MAP_STYLES, MAP_STYLE_GROUPS, DEFAULT_MAP_STYLE, type MapStyleKey, type MapStyleConfig } from "@/lib/map-styles";
+import {
+  MAP_STYLES,
+  MAP_STYLE_GROUPS,
+  DEFAULT_MAP_STYLE,
+  type MapStyleKey,
+  type MapStyleConfig,
+} from "@/lib/map-styles";
 import { supabase } from "@/integrations/supabase/client";
 import {
   TEAM_LOCATION_CHANNEL,
@@ -38,6 +44,7 @@ import {
   getTripSessions,
   getTripSessionPoints,
   getLatestTravelledTripPoints,
+  getLocalityPhoto,
   type TripSession,
   type TripPoint,
 } from "@/lib/workspace.functions";
@@ -52,6 +59,7 @@ import {
   Navigation,
   AlertTriangle,
   Eye,
+  EyeOff,
   CheckCircle2,
   Filter,
   Maximize2,
@@ -75,6 +83,7 @@ import { buildToleShape, type ToleShape } from "@/lib/tole-shape";
 import { createToleShapeLayer } from "@/lib/tole-shape-layer";
 import {
   np,
+  en,
   tripStatus,
   plannedTripsForPerson,
   getDueMonths,
@@ -94,7 +103,6 @@ const ROLE_META: Record<TeamMemberRole, { emoji: string; color: string; label: s
   admin: { emoji: "🏢", color: "#059669", label: "प्रशासक" },
   other: { emoji: "👤", color: "#64748b", label: "अन्य" },
 };
-
 
 const tripDateTime = (iso: string | null) =>
   iso
@@ -123,12 +131,68 @@ interface CustomerMapPin extends Person {
   doneTrips: number;
   isTripComplete: boolean;
   dueAmount: number;
+  dueMonthCount: number;
+  engagedMonths: number | null;
   isDuePaid: boolean;
   // Dynamic flags
   isNearCollector: boolean;
   isNearDriver: boolean;
-  nearestWorkerDistance?: number;
+  nearestWorkerDistance?: number | undefined;
 }
+
+/** Stable ward:card key shared by list rows and their map markers. */
+const homeKeyOf = (h: { ward: string; card: string }) => `${h.ward}:${h.card}`;
+
+/** Whole calendar months between a BS joining date ("YYYY/MM/DD") and today. */
+const engagementMonthsSince = (joiningDateBS?: string): number | null => {
+  if (!joiningDateBS) return null;
+  const parse = (d: string) => {
+    const p = en(d)
+      .replace(/[^0-9/]/g, "")
+      .split("/")
+      .map(Number);
+    return { y: p[0] || 0, m: p[1] || 0 };
+  };
+  const from = parse(joiningDateBS);
+  const to = parse(todayBS());
+  if (!from.y || !to.y || !from.m || !to.m) return null;
+  return Math.max(0, to.y * 12 + to.m - (from.y * 12 + from.m));
+};
+
+/** Leaflet popup HTML for a home: photo, amount due and engagement months. */
+const buildHomePopupHtml = (c: CustomerMapPin, photoUrl?: string | null): string => {
+  const emoji = natureEmoji(c.nature) || "👤";
+  const photo = photoUrl
+    ? `<img src="${photoUrl}" alt="घर फोटो" style="width:54px;height:54px;object-fit:cover;border-radius:8px;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.3);" />`
+    : `<div style="width:54px;height:54px;border-radius:8px;background:#f1f5f9;display:flex;align-items:center;justify-content:center;font-size:24px;">🏠</div>`;
+  const dueRow = c.isDuePaid
+    ? `<div style="display:flex;justify-content:space-between;align-items:center;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:6px;padding:4px 8px;margin-top:6px;">
+         <span style="color:#047857;font-weight:700;">बक्यौता</span>
+         <b style="color:#047857;">✓ चुक्ता</b>
+       </div>`
+    : `<div style="display:flex;justify-content:space-between;align-items:center;background:#fef2f2;border:1px solid #fecaca;border-radius:6px;padding:4px 8px;margin-top:6px;">
+         <span style="color:#991b1b;">बक्यौता</span>
+         <b style="color:#dc2626;">${money(c.dueAmount)}</b>
+       </div>`;
+  return `
+    <div style="min-width:200px;max-width:240px;font-size:12px;line-height:1.4;color:#0f172a;">
+      <div style="display:flex;gap:8px;align-items:center;">
+        ${photo}
+        <div style="min-width:0;">
+          <div style="font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${emoji} ${c.name}</div>
+          <div style="color:#64748b;font-size:11px;">कार्ड ${c.card} • वडा ${c.ward}</div>
+          <div style="color:#64748b;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${c.tole}</div>
+        </div>
+      </div>
+      ${dueRow}
+      <div style="display:flex;justify-content:space-between;font-size:11px;color:#334155;margin-top:4px;">
+        <span>बाँकी महिना</span><b>${c.dueMonthCount}</b>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:11px;color:#334155;">
+        <span>संलग्नता (Engaged)</span><b>${c.engagedMonths !== null ? `${c.engagedMonths} महिना` : "—"}</b>
+      </div>
+    </div>`;
+};
 
 interface Props {
   userId: string | null;
@@ -160,6 +224,9 @@ export function DashboardLiveMap({
   const mapRef = useRef<L.Map | null>(null);
   const teamMarkersRef = useRef<Map<string, L.Marker>>(new Map());
   const peopleMarkersLayerRef = useRef<L.LayerGroup | null>(null);
+  const peopleMarkersMapRef = useRef<Map<string, L.Marker>>(new Map());
+  const activePopupMarkerRef = useRef<L.Marker | null>(null);
+  const homePhotoCacheRef = useRef<Map<string, Promise<string | null>>>(new Map());
   const toleShapeLayerRef = useRef<L.LayerGroup | null>(null);
   const lastFittedToleRef = useRef<string>("");
   const tileLayerRef = useRef<L.Layer | null>(null);
@@ -173,6 +240,7 @@ export function DashboardLiveMap({
   // ── Trip history (saved trip sessions per employee) ────────────────────
   const getTripSessionsFn = useServerFn(getTripSessions);
   const getTripSessionPointsFn = useServerFn(getTripSessionPoints);
+  const getLocalityPhotoFn = useServerFn(getLocalityPhoto);
   const [tripSessions, setTripSessions] = useState<TripSession[]>([]);
   const [tripSessionsLoaded, setTripSessionsLoaded] = useState(false);
   const [tripHistoryOpen, setTripHistoryOpen] = useState(false);
@@ -378,12 +446,29 @@ export function DashboardLiveMap({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [legendOpenLeft, setLegendOpenLeft] = useState(false);
 
+  // ── Tole panel hide/show (persisted) + scroll-driven home popup ────────
+  const [tolePanelHidden, setTolePanelHidden] = useState(() => {
+    try {
+      return sessionStorage.getItem("hami_dash_tole_panel_v1") === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      sessionStorage.setItem("hami_dash_tole_panel_v1", tolePanelHidden ? "1" : "0");
+    } catch {
+      // private mode — state just won't persist
+    }
+  }, [tolePanelHidden]);
+  // ward:card of the home whose popup is open (follows list scroll / hover)
+  const [activeHomeKey, setActiveHomeKey] = useState<string | null>(null);
+  // Bumped whenever markers are rebuilt so an open popup re-attaches to the fresh marker
+  const [markersVersion, setMarkersVersion] = useState(0);
+
   // Distinct toles for selected ward
   const toleOptions = useMemo(() => {
-    const src =
-      wardFilter === "all"
-        ? people
-        : people.filter((p) => p.ward === wardFilter);
+    const src = wardFilter === "all" ? people : people.filter((p) => p.ward === wardFilter);
     const toles = new Set(src.map((p) => p.tole?.trim()).filter((t): t is string => Boolean(t)));
     return Array.from(toles).sort();
   }, [people, wardFilter]);
@@ -424,7 +509,9 @@ export function DashboardLiveMap({
             .filter((r) => r.ward === p.ward && r.card.toLowerCase() === p.card.toLowerCase())
             .flatMap((r) => r.months.map((m) => `${m.year ?? r.year}:${m.m}`)),
         );
-        const autoDues = p.joining_date ? getDueMonths(p.joining_date, customerPaidSet, todayBS()) : [];
+        const autoDues = p.joining_date
+          ? getDueMonths(p.joining_date, customerPaidSet, todayBS())
+          : [];
         const dueMonths = mergeOpeningDues(autoDues, p.opening_dues, customerPaidSet);
         const monthlyFee = getCustomerTotalRate(p, activePlans);
         const dueAmount = dueMonths.reduce((s, dm) => s + (dm.amount ?? monthlyFee), 0);
@@ -455,6 +542,8 @@ export function DashboardLiveMap({
           doneTrips,
           isTripComplete,
           dueAmount,
+          dueMonthCount: dueMonths.length,
+          engagedMonths: engagementMonthsSince(p.joining_date),
           isDuePaid,
           isNearCollector,
           isNearDriver,
@@ -520,7 +609,10 @@ export function DashboardLiveMap({
       center: NEPAL_CENTER,
       zoom: 7,
       minZoom: 2,
-      maxBounds: [[180, -Infinity], [-180, Infinity]],
+      maxBounds: [
+        [180, -Infinity],
+        [-180, Infinity],
+      ],
       maxBoundsViscosity: 1,
       zoomControl: true,
       attributionControl: false,
@@ -579,7 +671,9 @@ export function DashboardLiveMap({
         if (maplibreMap) {
           maplibreMap.on("error", () => {
             console.warn("MapLibre runtime error, switching to raster OSM fallback");
-            try { map.removeLayer(glLayer); } catch {}
+            try {
+              map.removeLayer(glLayer);
+            } catch {}
             tileLayerRef.current = L.tileLayer(MAP_STYLES.osm.url, {
               subdomains: MAP_STYLES.osm.subdomains,
               maxZoom: MAP_STYLES.osm.maxZoom,
@@ -681,6 +775,32 @@ export function DashboardLiveMap({
     });
   }, [members, userId]);
 
+  // Resolve a home's locality photo once per ward:card (cached promise).
+  const getHomePhoto = useCallback(
+    (c: CustomerMapPin): Promise<string | null> => {
+      const key = homeKeyOf(c);
+      let pending = homePhotoCacheRef.current.get(key);
+      if (!pending) {
+        pending = (async () => {
+          const v = (c.locality_photo || "").trim();
+          if (!v) return null;
+          if (!v.startsWith("locality:")) return v;
+          const [, ward, card] = v.split(":");
+          if (!ward || !card) return null;
+          try {
+            const url = await getLocalityPhotoFn({ data: { ward, card } });
+            return url || null;
+          } catch {
+            return null;
+          }
+        })();
+        homePhotoCacheRef.current.set(key, pending);
+      }
+      return pending;
+    },
+    [getLocalityPhotoFn],
+  );
+
   // 4. Render customer pins with profession, turning GREEN on task reach / completion
   useEffect(() => {
     const map = mapRef.current;
@@ -688,6 +808,7 @@ export function DashboardLiveMap({
     if (!map || !layer) return;
 
     layer.clearLayers();
+    peopleMarkersMapRef.current.clear();
 
     filteredCustomers.forEach((c) => {
       const emoji = natureEmoji(c.nature) || "👤";
@@ -792,9 +913,63 @@ export function DashboardLiveMap({
         { direction: "top", offset: [0, -size / 2 - 4] },
       );
 
+      // Popup shown while the user scrolls the top-10 dues list — photo fills in
+      // asynchronously the first time it opens.
+      marker.bindPopup(buildHomePopupHtml(c));
+      marker.on("popupopen", () => {
+        if (!c.locality_photo) return;
+        void getHomePhoto(c).then((url) => {
+          if (marker.isPopupOpen()) marker.setPopupContent(buildHomePopupHtml(c, url));
+        });
+      });
+
+      peopleMarkersMapRef.current.set(homeKeyOf(c), marker);
       layer.addLayer(marker);
     });
+
+    setMarkersVersion((v) => v + 1);
+    // getHomePhoto is read from the render scope — deliberately not a dep so a
+    // non-stable server-fn identity can never retrigger this effect in a loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filteredCustomers, selectedPerson, activeTab]);
+
+  // 4a. Scroll/hover-driven popup: as the user moves through the top-10 dues
+  // list, open the matching home's popup (photo, amount due, engagement months).
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    const closeActive = () => {
+      activePopupMarkerRef.current?.closePopup();
+      activePopupMarkerRef.current = null;
+    };
+    if (!activeHomeKey || !toleShape || tolePanelHidden) {
+      closeActive();
+      return;
+    }
+    const marker = peopleMarkersMapRef.current.get(activeHomeKey);
+    if (!marker) {
+      closeActive();
+      return;
+    }
+    if (activePopupMarkerRef.current && activePopupMarkerRef.current !== marker) {
+      activePopupMarkerRef.current.closePopup();
+    }
+    marker.openPopup();
+    activePopupMarkerRef.current = marker;
+
+    // The tole panel overlays the top-left corner — pan the pin clear of it so
+    // the popup stays visible while the list scrolls underneath the cursor.
+    const cp = map.latLngToContainerPoint(marker.getLatLng());
+    const size = map.getSize();
+    if (cp.x < 270 && cp.y < size.y * 0.9) {
+      map.panBy([275 - cp.x, 0], { animate: true, duration: 0.35 });
+    }
+  }, [activeHomeKey, markersVersion, toleShape, tolePanelHidden]);
+
+  // Clear the active popup when the selected tole changes.
+  useEffect(() => {
+    setActiveHomeKey(null);
+  }, [toleFilter]);
 
   // 4b. Selected tole shape: blue house-to-house chain, hull outline and the
   // amount-to-collect tag popping out of the middle of the shape.
@@ -888,11 +1063,15 @@ export function DashboardLiveMap({
     <div
       ref={mapWrapperRef}
       className={`rounded-xl border bg-card shadow-xs overflow-hidden transition-all ${
-        isFullscreen ? "fixed inset-0 z-50 flex flex-col rounded-none border-none h-screen w-screen" : ""
+        isFullscreen
+          ? "fixed inset-0 z-50 flex flex-col rounded-none border-none h-screen w-screen"
+          : ""
       }`}
     >
       {/* ── Top Header & Tab Controls ── */}
-      <div className={`flex flex-wrap items-center justify-between gap-3 border-b bg-card px-4 py-3 ${isFullscreen ? "shrink-0" : ""}`}>
+      <div
+        className={`flex flex-wrap items-center justify-between gap-3 border-b bg-card px-4 py-3 ${isFullscreen ? "shrink-0" : ""}`}
+      >
         <div className="flex items-center gap-2">
           <Radio className="size-4 text-success animate-pulse" />
           <div>
@@ -983,7 +1162,10 @@ export function DashboardLiveMap({
             placeholder="सबै वडा (All Wards)"
             options={[
               { value: "all", label: "सबै वडा (All Wards)" },
-              ...Array.from({ length: 16 }, (_, i) => ({ value: String(i + 1), label: `वडा नं. ${i + 1}` })),
+              ...Array.from({ length: 16 }, (_, i) => ({
+                value: String(i + 1),
+                label: `वडा नं. ${i + 1}`,
+              })),
             ]}
           />
 
@@ -1060,7 +1242,9 @@ export function DashboardLiveMap({
       </div>
 
       {/* ── Search & Metrics Strip ── */}
-      <div className={`flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2 text-xs ${isFullscreen ? "shrink-0" : ""}`}>
+      <div
+        className={`flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-4 py-2 text-xs ${isFullscreen ? "shrink-0" : ""}`}
+      >
         <div className="flex items-center gap-2 flex-1 max-w-sm">
           <div className="relative w-full">
             <Search className="absolute left-2.5 top-2 size-3.5 text-muted-foreground" />
@@ -1297,22 +1481,70 @@ export function DashboardLiveMap({
 
         {/* Selected tole panel: total amount to collect + top-10 homes to pay.
             The amount also floats on the shape as a blue tag; clicking a row
-            leaves the dashboard and opens the receipt screen for that home. */}
-        {toleShape && (
-          <div className="absolute top-3 left-3 z-[810] w-[250px] max-h-[85%] overflow-y-auto rounded-lg border border-primary/40 bg-card/95 p-2.5 text-[11px] shadow-lg backdrop-blur-md">
+            leaves the dashboard and opens the receipt screen for that home.
+            Scrolling or hovering a row opens that home's popup on the map. */}
+        {toleShape && tolePanelHidden && (
+          <button
+            type="button"
+            onClick={() => setTolePanelHidden(false)}
+            className="absolute top-3 left-3 z-[810] flex items-center gap-1.5 rounded-full border border-primary/40 bg-card/95 px-3 py-1.5 text-[11px] font-bold text-primary shadow-lg backdrop-blur-md hover:bg-primary/10"
+            title="टोल विवरण प्यानल देखाउनुहोस् (Show panel)"
+          >
+            <Eye className="size-3.5" />
+            टोल विवरण देखाउनुहोस्
+          </button>
+        )}
+        {toleShape && !tolePanelHidden && (
+          <div
+            className="absolute top-3 left-3 z-[810] w-[250px] max-h-[85%] overflow-y-auto rounded-lg border border-primary/40 bg-card/95 p-2.5 text-[11px] shadow-lg backdrop-blur-md"
+            onScroll={(e) => {
+              const el = e.currentTarget;
+              const rows = Array.from(el.querySelectorAll<HTMLElement>("[data-home-key]"));
+              if (rows.length === 0) return;
+              const rect = el.getBoundingClientRect();
+              const focusY = rect.top + rect.height * 0.4;
+              let best: HTMLElement | null = null;
+              let bestDist = Infinity;
+              for (const row of rows) {
+                const rr = row.getBoundingClientRect();
+                const dist = Math.abs((rr.top + rr.bottom) / 2 - focusY);
+                if (dist < bestDist) {
+                  bestDist = dist;
+                  best = row;
+                }
+              }
+              const key = best?.dataset["homeKey"];
+              if (key) setActiveHomeKey((prev) => (prev === key ? prev : key));
+            }}
+            onMouseOver={(e) => {
+              const row = (e.target as HTMLElement).closest<HTMLElement>("[data-home-key]");
+              const key = row?.dataset["homeKey"];
+              if (key) setActiveHomeKey((prev) => (prev === key ? prev : key));
+            }}
+          >
             <div className="mb-1.5 flex items-center justify-between gap-2">
               <span className="flex min-w-0 items-center gap-1 font-bold text-foreground">
                 <Wallet className="size-3.5 shrink-0 text-destructive" />
                 <span className="truncate">टोल: {toleFilter}</span>
               </span>
-              <button
-                type="button"
-                onClick={() => setToleFilter("all")}
-                className="rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                title="टोल छान्न बन्द गर्नुहोस्"
-              >
-                ✕
-              </button>
+              <span className="flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setTolePanelHidden(true)}
+                  className="rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  title="प्यानल लुकाउनुहोस् (Hide panel)"
+                >
+                  <EyeOff className="size-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setToleFilter("all")}
+                  className="rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  title="टोल छान्न बन्द गर्नुहोस्"
+                >
+                  ✕
+                </button>
+              </span>
             </div>
 
             <div className="mb-2 flex items-center justify-between rounded-lg border border-destructive/20 bg-destructive/10 px-2 py-1.5">
@@ -1333,6 +1565,7 @@ export function DashboardLiveMap({
                 {toleShape.topHomes.map((h, i) => (
                   <button
                     key={`${h.ward}-${h.card}`}
+                    data-home-key={`${h.ward}:${h.card}`}
                     type="button"
                     onClick={() => navigate({ to: "/", search: { card: h.card, ward: h.ward } })}
                     className="flex w-full items-center gap-2 rounded-md border border-border/60 bg-background/70 px-2 py-1.5 text-left transition-colors hover:border-primary/50 hover:bg-primary/10"

@@ -3,7 +3,12 @@ import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import { maplibreGL } from "@maplibre/maplibre-gl-leaflet";
 import "maplibre-gl/dist/maplibre-gl.css";
-import { MAP_STYLES, MAP_STYLE_GROUPS, DEFAULT_MAP_STYLE, type MapStyleKey } from "@/lib/map-styles";
+import {
+  MAP_STYLES,
+  MAP_STYLE_GROUPS,
+  DEFAULT_MAP_STYLE,
+  type MapStyleKey,
+} from "@/lib/map-styles";
 import { Button } from "@/components/ui/button";
 import {
   MapPin,
@@ -191,8 +196,9 @@ export function LocationMap({
   const watchIdRef = useRef<number | null>(null);
   const refineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const bestAccRef = useRef<number | null>(null);
-  const geocodeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const geocodeCoordsRef = useRef<{ lat: number; lng: number; acc: number | null } | null>(null);
+  const geocodeSeqRef = useRef(0);
+  const latestCoordsRef = useRef<{ lat: number; lng: number; acc: number | null } | null>(null);
 
   // Required accuracy ceiling for a captured location (±2 m)
   const GPS_TARGET_ACCURACY = 2;
@@ -219,6 +225,7 @@ export function LocationMap({
   // Notify parent without geocoding (used for fast in-flight GPS refinements)
   const applyCoordsOnly = (lat: number, lng: number, acc: number | null) => {
     if (!onChange) return;
+    latestCoordsRef.current = { lat, lng, acc };
     onChange({ latitude: lat, longitude: lng, accuracy: acc });
   };
 
@@ -227,7 +234,12 @@ export function LocationMap({
     stopRefinement();
     setGpsError("");
 
+    // Each geocode run takes a sequence number so a slow, stale lookup can never
+    // overwrite a newer fix (e.g. the refined ±2 m reading going back to ±40 m).
+    const seq = ++geocodeSeqRef.current;
+
     // Step 1: Immediately notify parent of coordinates so map pin updates instantly
+    latestCoordsRef.current = { lat, lng, acc };
     onChange({ latitude: lat, longitude: lng, accuracy: acc });
 
     // Step 2: Reverse-geocode to auto-fill district, municipality, ward, tole, and address
@@ -235,10 +247,18 @@ export function LocationMap({
     setGeocodedNotice("नक्साबाट ठेगाना खोजिँदैछ (Looking up address)...");
 
     const addr = await reverseGeocode(lat, lng);
+    if (seq !== geocodeSeqRef.current) return; // superseded by a newer geocode
     setGeocoding(false);
 
     if (addr && (addr.tole || addr.municipality || addr.ward || addr.district)) {
-      onChange({ latitude: lat, longitude: lng, accuracy: acc, address: addr });
+      // Write the newest coordinates (the watch may have improved them while we waited)
+      const latest = latestCoordsRef.current ?? { lat, lng, acc };
+      onChange({
+        latitude: latest.lat,
+        longitude: latest.lng,
+        accuracy: latest.acc,
+        address: addr,
+      });
       const summary = [addr.tole, addr.ward ? `वडा ${addr.ward}` : "", addr.municipality]
         .filter(Boolean)
         .join(", ");
@@ -249,40 +269,36 @@ export function LocationMap({
     }
   };
 
-  // ── Watch-based GPS refinement: keep improving the fix until house-level ──
+  // ── Watch-based GPS refinement: keep improving the fix until ±2 m ──
   const startGpsRefinement = (firstFix?: { lat: number; lng: number; acc: number }) => {
     if (typeof navigator === "undefined" || !navigator.geolocation) return;
 
     bestAccRef.current = firstFix?.acc ?? null;
+    geocodeCoordsRef.current = firstFix ? { ...firstFix } : null;
     setRefining(true);
-    setRefiningNotice("GPS सुधारिँदैछ — घरस्तरको सटीकताको लागि थोरै क्षण पर्खनुहोस्…");
+    setRefiningNotice(
+      `GPS सुधारिँदैछ — ±${GPS_TARGET_ACCURACY}m सटीकताको लागि थोरै क्षण पर्खनुहोस्…`,
+    );
 
     // Only the FINAL (most accurate) fix is reverse-geocoded, to avoid spamming the geocoder.
-    const scheduleFinalGeocode = () => {
-      if (geocodeTimerRef.current) clearTimeout(geocodeTimerRef.current);
-      geocodeTimerRef.current = setTimeout(() => {
-        const best = geocodeCoordsRef.current;
-        geocodeCoordsRef.current = null;
-        if (best) void applyCoordsWithGeocode(best.lat, best.lng, best.acc);
-      }, 1500);
+    // Refinement never stops early — it runs until ±2 m is reached, the watch errors,
+    // or the overall time cap expires.
+    const finalize = (warnIfShort: boolean) => {
+      const best = geocodeCoordsRef.current;
+      geocodeCoordsRef.current = null;
+      stopRefinement();
+      if (!best) return;
+      void applyCoordsWithGeocode(best.lat, best.lng, best.acc);
+      // Set AFTER applyCoordsWithGeocode, which clears gpsError on entry.
+      if (warnIfShort && best.acc !== null && best.acc > GPS_TARGET_ACCURACY) {
+        setGpsError(
+          `उपलब्ध सटीकता ±${best.acc}m (लक्ष्य ±${GPS_TARGET_ACCURACY}m)। iPhone मा: Settings → Privacy & Security → Location Services → Safari Websites → "While Using" र "Precise Location" अन गर्नुहोस्; खुला ठाउँ (पार्क/बाहिर) मा GPS लिनुहोस् वा पिन तानेर सच्याउनुहोस्।`,
+        );
+      }
     };
 
-    // Bail out of refinement after 20 s max — the current best fix stands.
-    refineTimerRef.current = setTimeout(() => {
-      const best = geocodeCoordsRef.current;
-      watchIdRef.current = null;
-      geocodeCoordsRef.current = null;
-      setRefining(false);
-      setRefiningNotice("");
-      if (best) {
-        if (best.acc !== null && best.acc > GPS_TARGET_ACCURACY) {
-          setGpsError(
-            `उपलब्ध सटीकता ±${best.acc}m (लक्ष्य ±${GPS_TARGET_ACCURACY}m)। iPhone मा: Settings → Privacy & Security → Location Services → Safari Websites → "While Using" र "Precise Location" अन गर्नुहोस्; खुला ठाउँ (पार्क/बाहिर) मा GPS लिनुहोस् वा पिन तानेर सच्याउनुहोस्।`,
-          );
-        }
-        void applyCoordsWithGeocode(best.lat, best.lng, best.acc);
-      }
-    }, 20000);
+    // Bail out of refinement after 45 s max — the current best fix stands.
+    refineTimerRef.current = setTimeout(() => finalize(true), 45000);
 
     watchIdRef.current = navigator.geolocation.watchPosition(
       (pos) => {
@@ -291,12 +307,9 @@ export function LocationMap({
         const acc = Math.round(pos.coords.accuracy);
 
         const prevBest = bestAccRef.current;
-        const improved = prevBest === null || acc < prevBest * 0.95;
-        // Store as the pending final fix whenever better than the current best
-        if (improved || geocodeCoordsRef.current === null) {
-          geocodeCoordsRef.current = { lat, lng, acc };
+        if (prevBest === null || acc < prevBest) {
           bestAccRef.current = prevBest === null ? acc : Math.min(prevBest, acc);
-          scheduleFinalGeocode();
+          geocodeCoordsRef.current = { lat, lng, acc: bestAccRef.current };
         }
 
         setRefiningNotice(
@@ -313,11 +326,11 @@ export function LocationMap({
           });
         }
 
-        if (acc <= GPS_TARGET_ACCURACY) stopRefinement();
+        if (acc <= GPS_TARGET_ACCURACY) finalize(false);
       },
       (err) => {
         console.warn("GPS refine watch:", err);
-        stopRefinement();
+        finalize(true);
       },
       { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 },
     );
@@ -462,7 +475,6 @@ export function LocationMap({
       tileLayerRef.current = null;
       if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current);
       if (refineTimerRef.current) clearTimeout(refineTimerRef.current);
-      if (geocodeTimerRef.current) clearTimeout(geocodeTimerRef.current);
     };
   }, []);
 
@@ -472,7 +484,11 @@ export function LocationMap({
     if (!map) return;
 
     if (tileLayerRef.current) {
-      try { map.removeLayer(tileLayerRef.current); } catch { /* already removed */ }
+      try {
+        map.removeLayer(tileLayerRef.current);
+      } catch {
+        /* already removed */
+      }
       tileLayerRef.current = null;
     }
 
@@ -487,7 +503,9 @@ export function LocationMap({
         if (maplibreMap) {
           maplibreMap.on("error", () => {
             console.warn("MapLibre runtime error, switching to raster OSM fallback");
-            try { map.removeLayer(glLayer); } catch {}
+            try {
+              map.removeLayer(glLayer);
+            } catch {}
             tileLayerRef.current = L.tileLayer(MAP_STYLES.osm.url, {
               subdomains: MAP_STYLES.osm.subdomains,
               maxZoom: MAP_STYLES.osm.maxZoom,
@@ -624,12 +642,17 @@ export function LocationMap({
             variant="outline"
             className="border-success/50 bg-success/10 text-success hover:bg-success/20"
             onClick={handleGetLiveGPS}
-            disabled={locating}
+            disabled={locating || refining}
           >
             {locating ? (
               <span className="flex items-center gap-1.5">
                 <LocateFixed className="size-4 animate-spin text-success" />
                 लोकेसन लिँदैछ (Getting GPS)…
+              </span>
+            ) : refining ? (
+              <span className="flex items-center gap-1.5">
+                <LocateFixed className="size-4 animate-pulse text-success" />±{GPS_TARGET_ACCURACY}m
+                सटीकतामा सुधारिँदैछ (Refining GPS)…
               </span>
             ) : gpsSuccess ? (
               <span className="flex items-center gap-1.5 text-success">
@@ -650,7 +673,13 @@ export function LocationMap({
                 {latitude?.toFixed(6)}, {longitude?.toFixed(6)}
               </span>
               {typeof accuracy === "number" && (
-                <span className="rounded bg-info/10 px-1.5 py-0.5 text-[10px] text-info">
+                <span
+                  className={`rounded px-1.5 py-0.5 text-[10px] ${
+                    accuracy <= GPS_TARGET_ACCURACY
+                      ? "bg-success/10 text-success"
+                      : "bg-warning/10 text-warning"
+                  }`}
+                >
                   ±{accuracy}m
                 </span>
               )}
@@ -705,7 +734,9 @@ export function LocationMap({
             {MAP_STYLE_GROUPS.map((group) => (
               <optgroup key={group.label} label={group.label}>
                 {group.keys.map((key) => (
-                  <option key={key} value={key}>{MAP_STYLES[key].label}</option>
+                  <option key={key} value={key}>
+                    {MAP_STYLES[key].label}
+                  </option>
                 ))}
               </optgroup>
             ))}

@@ -1,0 +1,614 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { supabase } from "@/integrations/supabase/client";
+import type { TeamMessage } from "@/lib/workspace.functions";
+
+const PROJECT_ID = "tjawgszwbozvxqugdnva";
+
+export function dmRoomId(a: string, b: string): string {
+  const [x, y] = [a, b].sort();
+  return `dm:${x}:${y}`;
+}
+
+export interface OnlineTeamMember {
+  id: string;
+  name: string;
+  role: "admin" | "employee";
+  designation?: string;
+  onlineAt: number;
+}
+
+export type CallType = "audio" | "video";
+export type CallStatus = "idle" | "outgoing" | "incoming" | "connected";
+
+export interface ActiveCallInfo {
+  callId: string;
+  peerId: string;
+  peerName: string;
+  peerDesignation?: string;
+  callType: CallType;
+  startedAt?: number;
+}
+
+interface TeamCommsContextValue {
+  selfId: string;
+  selfName: string;
+  selfRole: "admin" | "employee";
+  onlineUsers: Record<string, OnlineTeamMember>;
+  callStatus: CallStatus;
+  activeCall: ActiveCallInfo | null;
+  localStream: MediaStream | null;
+  remoteStream: MediaStream | null;
+  micMuted: boolean;
+  camOff: boolean;
+  callError: string;
+  clearCallError: () => void;
+  startCall: (
+    peer: { id: string; name: string; designation?: string },
+    callType: CallType,
+  ) => Promise<void>;
+  acceptCall: () => Promise<void>;
+  rejectCall: () => void;
+  endCall: () => void;
+  toggleMic: () => void;
+  toggleCamera: () => void;
+  broadcastChatMessage: (msg: TeamMessage) => void;
+  subscribeChatMessages: (cb: (msg: TeamMessage) => void) => () => void;
+  unreadByRoom: Record<string, number>;
+  totalUnread: number;
+  markRoomRead: (roomId: string) => void;
+  setActiveRoomId: (roomId: string | null) => void;
+}
+
+const TeamCommsContext = createContext<TeamCommsContextValue | null>(null);
+
+export function useTeamComms() {
+  const ctx = useContext(TeamCommsContext);
+  if (!ctx) throw new Error("useTeamComms must be used inside TeamCommsProvider");
+  return ctx;
+}
+
+const ICE_SERVERS: RTCConfiguration = {
+  iceServers: [
+    { urls: "stun:stun.l.google.com:19302" },
+    { urls: "stun:stun1.l.google.com:19302" },
+  ],
+};
+
+export function TeamCommsProvider({
+  userId,
+  selfId,
+  selfName,
+  selfRole,
+  selfDesignation,
+  active,
+  children,
+}: {
+  userId: string | null;
+  selfId: string;
+  selfName: string;
+  selfRole: "admin" | "employee";
+  selfDesignation?: string;
+  active: boolean;
+  children: ReactNode;
+}) {
+  const [onlineUsers, setOnlineUsers] = useState<Record<string, OnlineTeamMember>>({});
+  const [callStatus, setCallStatus] = useState<CallStatus>("idle");
+  const [activeCall, setActiveCall] = useState<ActiveCallInfo | null>(null);
+  const [localStream, setLocalStream] = useState<MediaStream | null>(null);
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [micMuted, setMicMuted] = useState(false);
+  const [camOff, setCamOff] = useState(false);
+  const [callError, setCallError] = useState("");
+  const [unreadByRoom, setUnreadByRoom] = useState<Record<string, number>>({});
+
+  const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const pcRef = useRef<RTCPeerConnection | null>(null);
+  const localStreamRef = useRef<MediaStream | null>(null);
+  const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const incomingOfferRef = useRef<RTCSessionDescriptionInit | null>(null);
+  const activeCallRef = useRef<ActiveCallInfo | null>(null);
+  const callStatusRef = useRef<CallStatus>("idle");
+  const chatListenersRef = useRef<Set<(msg: TeamMessage) => void>>(new Set());
+  const activeRoomRef = useRef<string | null>(null);
+  const ringtoneTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+
+  activeCallRef.current = activeCall;
+  callStatusRef.current = callStatus;
+
+  const selfRef = useRef({ selfId, selfName, selfRole, selfDesignation });
+  selfRef.current = { selfId, selfName, selfRole, selfDesignation };
+
+  const stopRingtone = useCallback(() => {
+    if (ringtoneTimerRef.current) {
+      clearInterval(ringtoneTimerRef.current);
+      ringtoneTimerRef.current = null;
+    }
+  }, []);
+
+  const playRingBurst = useCallback(() => {
+    try {
+      const Ctx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new Ctx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(660, ctx.currentTime);
+      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.16);
+      gain.gain.setValueAtTime(0.08, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.46);
+    } catch {
+      // AudioContext blocked until user gesture
+    }
+  }, []);
+
+  const startRingtone = useCallback(() => {
+    stopRingtone();
+    playRingBurst();
+    ringtoneTimerRef.current = setInterval(playRingBurst, 2000);
+  }, [playRingBurst, stopRingtone]);
+
+  const cleanupCall = useCallback(() => {
+    stopRingtone();
+    if (pcRef.current) {
+      try {
+        pcRef.current.onicecandidate = null;
+        pcRef.current.ontrack = null;
+        pcRef.current.onconnectionstatechange = null;
+        pcRef.current.close();
+      } catch {
+        // ignore
+      }
+      pcRef.current = null;
+    }
+    if (localStreamRef.current) {
+      localStreamRef.current.getTracks().forEach((t) => t.stop());
+      localStreamRef.current = null;
+    }
+    pendingIceRef.current = [];
+    incomingOfferRef.current = null;
+    setLocalStream(null);
+    setRemoteStream(null);
+    setMicMuted(false);
+    setCamOff(false);
+    setActiveCall(null);
+    setCallStatus("idle");
+  }, [stopRingtone]);
+
+  const sendSignal = useCallback((event: string, payload: Record<string, unknown>) => {
+    if (!channelRef.current) return;
+    void channelRef.current.send({
+      type: "broadcast",
+      event,
+      payload,
+    });
+  }, []);
+
+  const createPeerConnection = useCallback(
+    (callId: string, peerId: string) => {
+      const pc = new RTCPeerConnection(ICE_SERVERS);
+      const remote = new MediaStream();
+      setRemoteStream(remote);
+
+      pc.ontrack = (e) => {
+        e.streams[0]?.getTracks().forEach((track) => {
+          remote.addTrack(track);
+        });
+      };
+
+      pc.onicecandidate = (e) => {
+        if (e.candidate) {
+          sendSignal("call:ice", {
+            callId,
+            fromId: selfRef.current.selfId,
+            toId: peerId,
+            candidate: e.candidate.toJSON(),
+          });
+        }
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "connected") {
+          stopRingtone();
+          setCallStatus("connected");
+          setActiveCall((prev) => (prev ? { ...prev, startedAt: prev.startedAt || Date.now() } : prev));
+        } else if (
+          pc.connectionState === "failed" ||
+          pc.connectionState === "closed" ||
+          pc.connectionState === "disconnected"
+        ) {
+          cleanupCall();
+        }
+      };
+
+      pcRef.current = pc;
+      return pc;
+    },
+    [cleanupCall, sendSignal, stopRingtone],
+  );
+
+  // Connect to tenant Realtime channel for Presence, Chat Broadcast & Call Signaling
+  useEffect(() => {
+    if (!active || !userId || !selfId) {
+      setOnlineUsers({});
+      return;
+    }
+
+    const channelName = `team-comms-${PROJECT_ID}-${userId}`;
+    const channel = supabase.channel(channelName, {
+      config: { presence: { key: selfId } },
+    });
+
+    const syncPresence = () => {
+      const state = channel.presenceState<OnlineTeamMember>();
+      const next: Record<string, OnlineTeamMember> = {};
+      for (const [key, presences] of Object.entries(state)) {
+        const latest = [...presences].sort((a, b) => (b.onlineAt || 0) - (a.onlineAt || 0))[0];
+        if (latest) {
+          next[latest.id || key] = { ...latest, id: latest.id || key };
+        }
+      }
+      setOnlineUsers(next);
+    };
+
+    channel
+      .on("presence", { event: "sync" }, syncPresence)
+      .on("broadcast", { event: "chat:msg" }, ({ payload }) => {
+        const msg = payload?.message as TeamMessage | undefined;
+        if (!msg) return;
+        chatListenersRef.current.forEach((cb) => cb(msg));
+        if (
+          msg.sender_id !== selfRef.current.selfId &&
+          activeRoomRef.current !== msg.room_id
+        ) {
+          setUnreadByRoom((prev) => ({
+            ...prev,
+            [msg.room_id]: (prev[msg.room_id] ?? 0) + 1,
+          }));
+        }
+      })
+      .on("broadcast", { event: "call:offer" }, ({ payload }) => {
+        if (!payload || payload.toId !== selfRef.current.selfId) return;
+        if (callStatusRef.current !== "idle") {
+          sendSignal("call:reject", {
+            callId: payload.callId,
+            fromId: selfRef.current.selfId,
+            toId: payload.fromId,
+            reason: "busy",
+          });
+          return;
+        }
+        incomingOfferRef.current = payload.sdp as RTCSessionDescriptionInit;
+        pendingIceRef.current = [];
+        setCallError("");
+        setActiveCall({
+          callId: String(payload.callId),
+          peerId: String(payload.fromId),
+          peerName: String(payload.fromName || "सहकर्मी"),
+          peerDesignation: payload.fromDesignation ? String(payload.fromDesignation) : undefined,
+          callType: payload.callType === "video" ? "video" : "audio",
+        });
+        setCallStatus("incoming");
+        startRingtone();
+      })
+      .on("broadcast", { event: "call:answer" }, async ({ payload }) => {
+        if (!payload || payload.toId !== selfRef.current.selfId) return;
+        const cur = activeCallRef.current;
+        if (!cur || cur.callId !== payload.callId || !pcRef.current) return;
+        try {
+          await pcRef.current.setRemoteDescription(
+            new RTCSessionDescription(payload.sdp as RTCSessionDescriptionInit),
+          );
+          for (const cand of pendingIceRef.current) {
+            await pcRef.current.addIceCandidate(new RTCIceCandidate(cand));
+          }
+          pendingIceRef.current = [];
+          setCallStatus("connected");
+          setActiveCall((prev) => (prev ? { ...prev, startedAt: Date.now() } : prev));
+        } catch {
+          setCallError("कल जडान हुन सकेन।");
+          cleanupCall();
+        }
+      })
+      .on("broadcast", { event: "call:ice" }, async ({ payload }) => {
+        if (!payload || payload.toId !== selfRef.current.selfId) return;
+        const cur = activeCallRef.current;
+        if (!cur || cur.callId !== payload.callId) return;
+        const cand = payload.candidate as RTCIceCandidateInit;
+        if (pcRef.current && pcRef.current.remoteDescription) {
+          try {
+            await pcRef.current.addIceCandidate(new RTCIceCandidate(cand));
+          } catch {
+            // ignore stale ICE
+          }
+        } else {
+          pendingIceRef.current.push(cand);
+        }
+      })
+      .on("broadcast", { event: "call:reject" }, ({ payload }) => {
+        if (!payload || payload.toId !== selfRef.current.selfId) return;
+        const cur = activeCallRef.current;
+        if (!cur || cur.callId !== payload.callId) return;
+        setCallError(
+          payload.reason === "busy"
+            ? `${cur.peerName} अर्को कलमा व्यस्त हुनुहुन्छ।`
+            : `${cur.peerName} ले कल अस्वीकार गर्नुभयो।`,
+        );
+        cleanupCall();
+      })
+      .on("broadcast", { event: "call:end" }, ({ payload }) => {
+        if (!payload || payload.toId !== selfRef.current.selfId) return;
+        const cur = activeCallRef.current;
+        if (!cur || cur.callId !== payload.callId) return;
+        cleanupCall();
+      })
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          void channel.track({
+            id: selfRef.current.selfId,
+            name: selfRef.current.selfName,
+            role: selfRef.current.selfRole,
+            designation: selfRef.current.selfDesignation,
+            onlineAt: Date.now(),
+          });
+        }
+      });
+
+    channelRef.current = channel;
+
+    return () => {
+      cleanupCall();
+      void channel.untrack();
+      void supabase.removeChannel(channel);
+      channelRef.current = null;
+    };
+  }, [active, userId, selfId, selfName, selfRole, selfDesignation, cleanupCall, sendSignal, startRingtone]);
+
+  const startCall = useCallback(
+    async (peer: { id: string; name: string; designation?: string }, callType: CallType) => {
+      if (callStatusRef.current !== "idle") return;
+      if (typeof navigator === "undefined" || !navigator.mediaDevices?.getUserMedia) {
+        setCallError("यो ब्राउजरमा माइक्रोफोन/क्यामेरा कल समर्थित छैन।");
+        return;
+      }
+      setCallError("");
+      const callId = `call-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: true,
+          video: callType === "video",
+        });
+        localStreamRef.current = stream;
+        setLocalStream(stream);
+        setActiveCall({
+          callId,
+          peerId: peer.id,
+          peerName: peer.name,
+          peerDesignation: peer.designation,
+          callType,
+        });
+        setCallStatus("outgoing");
+
+        const pc = createPeerConnection(callId, peer.id);
+        stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+
+        const offer = await pc.createOffer();
+        await pc.setLocalDescription(offer);
+
+        sendSignal("call:offer", {
+          callId,
+          fromId: selfRef.current.selfId,
+          fromName: selfRef.current.selfName,
+          fromDesignation: selfRef.current.selfDesignation,
+          toId: peer.id,
+          callType,
+          sdp: offer,
+        });
+      } catch (err) {
+        cleanupCall();
+        setCallError(
+          err instanceof Error && /permission|notallowed/i.test(err.message)
+            ? "कृपया माइक्रोफोन/क्यामेरा अनुमति (Allow) दिनुहोस्।"
+            : "कल सुरु गर्न सकिएन।",
+        );
+      }
+    },
+    [cleanupCall, createPeerConnection, sendSignal],
+  );
+
+  const acceptCall = useCallback(async () => {
+    const cur = activeCallRef.current;
+    const offer = incomingOfferRef.current;
+    if (!cur || !offer) return;
+    stopRingtone();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: cur.callType === "video",
+      });
+      localStreamRef.current = stream;
+      setLocalStream(stream);
+
+      const pc = createPeerConnection(cur.callId, cur.peerId);
+      stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+
+      await pc.setRemoteDescription(new RTCSessionDescription(offer));
+      for (const cand of pendingIceRef.current) {
+        await pc.addIceCandidate(new RTCIceCandidate(cand));
+      }
+      pendingIceRef.current = [];
+
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+
+      sendSignal("call:answer", {
+        callId: cur.callId,
+        fromId: selfRef.current.selfId,
+        toId: cur.peerId,
+        sdp: answer,
+      });
+
+      setCallStatus("connected");
+      setActiveCall((prev) => (prev ? { ...prev, startedAt: Date.now() } : prev));
+    } catch {
+      setCallError("माइक्रोफोन/क्यामेरा अनुमति नभएकोले कल उठ्न सकेन।");
+      sendSignal("call:reject", {
+        callId: cur.callId,
+        fromId: selfRef.current.selfId,
+        toId: cur.peerId,
+      });
+      cleanupCall();
+    }
+  }, [cleanupCall, createPeerConnection, sendSignal, stopRingtone]);
+
+  const rejectCall = useCallback(() => {
+    const cur = activeCallRef.current;
+    if (cur) {
+      sendSignal("call:reject", {
+        callId: cur.callId,
+        fromId: selfRef.current.selfId,
+        toId: cur.peerId,
+      });
+    }
+    cleanupCall();
+  }, [cleanupCall, sendSignal]);
+
+  const endCall = useCallback(() => {
+    const cur = activeCallRef.current;
+    if (cur) {
+      sendSignal("call:end", {
+        callId: cur.callId,
+        fromId: selfRef.current.selfId,
+        toId: cur.peerId,
+      });
+    }
+    cleanupCall();
+  }, [cleanupCall, sendSignal]);
+
+  const toggleMic = useCallback(() => {
+    const stream = localStreamRef.current;
+    if (!stream) return;
+    const nextMuted = !micMuted;
+    stream.getAudioTracks().forEach((t) => {
+      t.enabled = !nextMuted;
+    });
+    setMicMuted(nextMuted);
+  }, [micMuted]);
+
+  const toggleCamera = useCallback(() => {
+    const stream = localStreamRef.current;
+    if (!stream) return;
+    const nextOff = !camOff;
+    stream.getVideoTracks().forEach((t) => {
+      t.enabled = !nextOff;
+    });
+    setCamOff(nextOff);
+  }, [camOff]);
+
+  const broadcastChatMessage = useCallback(
+    (msg: TeamMessage) => {
+      chatListenersRef.current.forEach((cb) => cb(msg));
+      sendSignal("chat:msg", { message: msg });
+    },
+    [sendSignal],
+  );
+
+  const subscribeChatMessages = useCallback((cb: (msg: TeamMessage) => void) => {
+    chatListenersRef.current.add(cb);
+    return () => {
+      chatListenersRef.current.delete(cb);
+    };
+  }, []);
+
+  const markRoomRead = useCallback((roomId: string) => {
+    setUnreadByRoom((prev) => {
+      if (!prev[roomId]) return prev;
+      const next = { ...prev };
+      delete next[roomId];
+      return next;
+    });
+  }, []);
+
+  const setActiveRoomId = useCallback(
+    (roomId: string | null) => {
+      activeRoomRef.current = roomId;
+      if (roomId) markRoomRead(roomId);
+    },
+    [markRoomRead],
+  );
+
+  const totalUnread = useMemo(
+    () => Object.values(unreadByRoom).reduce((s, n) => s + n, 0),
+    [unreadByRoom],
+  );
+
+  const value: TeamCommsContextValue = useMemo(
+    () => ({
+      selfId,
+      selfName,
+      selfRole,
+      onlineUsers,
+      callStatus,
+      activeCall,
+      localStream,
+      remoteStream,
+      micMuted,
+      camOff,
+      callError,
+      clearCallError: () => setCallError(""),
+      startCall,
+      acceptCall,
+      rejectCall,
+      endCall,
+      toggleMic,
+      toggleCamera,
+      broadcastChatMessage,
+      subscribeChatMessages,
+      unreadByRoom,
+      totalUnread,
+      markRoomRead,
+      setActiveRoomId,
+    }),
+    [
+      selfId,
+      selfName,
+      selfRole,
+      onlineUsers,
+      callStatus,
+      activeCall,
+      localStream,
+      remoteStream,
+      micMuted,
+      camOff,
+      callError,
+      startCall,
+      acceptCall,
+      rejectCall,
+      endCall,
+      toggleMic,
+      toggleCamera,
+      broadcastChatMessage,
+      subscribeChatMessages,
+      unreadByRoom,
+      totalUnread,
+      markRoomRead,
+      setActiveRoomId,
+    ],
+  );
+
+  return <TeamCommsContext.Provider value={value}>{children}</TeamCommsContext.Provider>;
+}

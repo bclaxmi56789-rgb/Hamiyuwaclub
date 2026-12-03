@@ -19,27 +19,78 @@ import { supabase } from "@/integrations/supabase/client";
 const PROJECT_ID = "tjawgszwbozvxqugdnva";
 export const TEAM_LOCATION_CHANNEL = `team-location-${PROJECT_ID}`;
 
-export function getTeamLocationChannel(userId: string | null): string {
-  return userId ? `${TEAM_LOCATION_CHANNEL}-${userId}` : TEAM_LOCATION_CHANNEL;
+/**
+ * Always return the shared project channel.
+ *
+ * Do NOT scope this by the auth user id: drivers/collectors on their phones are
+ * often signed in with a different login than the dashboard admin, so a
+ * per-user suffix puts them on separate Realtime topics and presence never
+ * syncs (the dashboard then shows "live: 0"). Everyone must join one topic.
+ */
+export function getTeamLocationChannel(): string {
+  return TEAM_LOCATION_CHANNEL;
 }
 
-// Reference counter per channelName so unmounting one hook (e.g. leaving /trip-driver)
-// never tears down the shared Supabase Realtime channel for other active hooks (e.g. AppShell).
-const channelRefCounts = new Map<string, number>();
+// Shared channel manager per channelName so multiple hooks on the same page
+// (e.g. AppShell AutoFieldGpsBroadcaster + DashboardLiveMap + TripDriver)
+// never register `.on('presence', ...)` after `.subscribe()` or tear down each other's channel.
+interface SharedChannelEntry {
+  channel: ReturnType<typeof supabase.channel>;
+  refCount: number;
+  status: TeamConnectionStatus;
+  syncListeners: Set<() => void>;
+  statusListeners: Set<(status: TeamConnectionStatus) => void>;
+}
+
+const sharedChannels = new Map<string, SharedChannelEntry>();
 const memberKeyRefCounts = new Map<string, number>();
 
-function acquireChannel(channelName: string, presenceKey?: string) {
-  channelRefCounts.set(channelName, (channelRefCounts.get(channelName) ?? 0) + 1);
-  return supabase.channel(channelName, presenceKey ? { config: { presence: { key: presenceKey } } } : undefined);
+function getOrCreateSharedChannel(channelName: string, presenceKey?: string): SharedChannelEntry {
+  const existing = sharedChannels.get(channelName);
+  if (existing) {
+    existing.refCount += 1;
+    return existing;
+  }
+
+  const channel = supabase.channel(
+    channelName,
+    presenceKey ? { config: { presence: { key: presenceKey } } } : undefined,
+  );
+
+  const entry: SharedChannelEntry = {
+    channel,
+    refCount: 1,
+    status: "connecting",
+    syncListeners: new Set(),
+    statusListeners: new Set(),
+  };
+  sharedChannels.set(channelName, entry);
+
+  channel
+    .on("presence", { event: "sync" }, () => {
+      entry.syncListeners.forEach((fn) => fn());
+    })
+    .subscribe((status) => {
+      if (status === "SUBSCRIBED") {
+        entry.status = "live";
+        entry.statusListeners.forEach((fn) => fn("live"));
+        entry.syncListeners.forEach((fn) => fn());
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+        entry.status = "offline";
+        entry.statusListeners.forEach((fn) => fn("offline"));
+      }
+    });
+
+  return entry;
 }
 
-function releaseChannel(channelName: string, channel: ReturnType<typeof supabase.channel>) {
-  const next = (channelRefCounts.get(channelName) ?? 1) - 1;
-  if (next <= 0) {
-    channelRefCounts.delete(channelName);
-    void supabase.removeChannel(channel);
-  } else {
-    channelRefCounts.set(channelName, next);
+function releaseSharedChannel(channelName: string) {
+  const entry = sharedChannels.get(channelName);
+  if (!entry) return;
+  entry.refCount -= 1;
+  if (entry.refCount <= 0) {
+    sharedChannels.delete(channelName);
+    void supabase.removeChannel(entry.channel);
   }
 }
 
@@ -153,44 +204,39 @@ export function useTeamLocationBroadcast({
   const lastFixRef = useRef<TeamMemberLocation | null>(null);
 
   const memberKey = `${userId || userEmail || "worker"}:${employeeId || role}`;
-  const channelName = getTeamLocationChannel(userId);
+  const channelName = getTeamLocationChannel();
 
-  // Always join the tenant-scoped channel — never tear it down on active change
+  // Always join the shared channel — never tear it down on active change
   useEffect(() => {
-    channelStatusRef.current = "connecting";
-    statusCbRef.current?.("connecting");
-
     const countKey = `${channelName}::${memberKey}`;
     memberKeyRefCounts.set(countKey, (memberKeyRefCounts.get(countKey) ?? 0) + 1);
 
-    const channel = acquireChannel(channelName, memberKey);
+    const entry = getOrCreateSharedChannel(channelName, memberKey);
+    channelRef.current = entry.channel;
 
-    channel.subscribe((status) => {
-      if (status === "SUBSCRIBED") {
-        channelStatusRef.current = "live";
-        statusCbRef.current?.("live");
-        // On connect/reconnect, immediately broadcast last known fix if still active
-        if (lastFixRef.current && activeRef.current) {
-          void channel.track(lastFixRef.current);
-        }
-      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
-        channelStatusRef.current = "offline";
-        statusCbRef.current?.("offline");
+    const onStatus = (status: TeamConnectionStatus) => {
+      channelStatusRef.current = status;
+      statusCbRef.current?.(status);
+      if (status === "live" && lastFixRef.current && activeRef.current) {
+        void entry.channel.track(lastFixRef.current);
       }
-    });
-    channelRef.current = channel;
+    };
+
+    entry.statusListeners.add(onStatus);
+    onStatus(entry.status);
 
     return () => {
+      entry.statusListeners.delete(onStatus);
       channelStatusRef.current = "offline";
       statusCbRef.current?.("offline");
       const nextMemberCount = (memberKeyRefCounts.get(countKey) ?? 1) - 1;
       if (nextMemberCount <= 0) {
         memberKeyRefCounts.delete(countKey);
-        void channel.untrack();
+        void entry.channel.untrack();
       } else {
         memberKeyRefCounts.set(countKey, nextMemberCount);
       }
-      releaseChannel(channelName, channel);
+      releaseSharedChannel(channelName);
       channelRef.current = null;
     };
   }, [memberKey, channelName]);
@@ -255,7 +301,7 @@ export function useTeamLocationSubscribe(
   cbRef.current = onMembers;
 
   const viewerKey = useRef(`viewer-${Math.random().toString(36).slice(2, 8)}`).current;
-  const channelName = getTeamLocationChannel(userId);
+  const channelName = getTeamLocationChannel();
 
   useEffect(() => {
     if (!userId) {
@@ -264,11 +310,11 @@ export function useTeamLocationSubscribe(
     }
     let cancelled = false;
 
-    const channel = acquireChannel(channelName, viewerKey);
+    const entry = getOrCreateSharedChannel(channelName, viewerKey);
 
     const sync = () => {
       if (cancelled) return;
-      const state = channel.presenceState<TeamMemberLocation>();
+      const state = entry.channel.presenceState<TeamMemberLocation>();
       const byId = new Map<string, TeamMemberLocation>();
       for (const [key, presences] of Object.entries(state)) {
         if (key.startsWith("viewer-")) continue;
@@ -286,14 +332,15 @@ export function useTeamLocationSubscribe(
       cbRef.current(Array.from(byId.values()));
     };
 
-    channel.on("presence", { event: "sync" }, sync);
-    channel.subscribe((status) => {
-      if (status === "SUBSCRIBED") sync();
-    });
+    entry.syncListeners.add(sync);
+    if (entry.status === "live") {
+      sync();
+    }
 
     return () => {
       cancelled = true;
-      releaseChannel(channelName, channel);
+      entry.syncListeners.delete(sync);
+      releaseSharedChannel(channelName);
     };
   }, [viewerKey, channelName, userId]);
 }

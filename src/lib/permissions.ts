@@ -165,6 +165,13 @@ export const APP_NAV_PAGES: AppNavPage[] = [
     description: "स्मार्ट सहायता र कागजात विश्लेषण",
   },
   {
+    path: "/chat",
+    label: "Team Chat & Call",
+    nepaliLabel: "टिम च्याट र कल",
+    category: "ADMINISTRATION & AI",
+    description: "टिम ग्रुप च्याट, प्रत्यक्ष सन्देश र अडियो/भिडियो कल",
+  },
+  {
     path: "/settings",
     label: "Settings & Permissions",
     nepaliLabel: "सेटिङ तथा अनुमति",

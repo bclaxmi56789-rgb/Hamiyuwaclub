@@ -4210,3 +4210,77 @@ export const deleteAttendanceLog = createServerFn({ method: "POST" })
     }
     return { ok: true };
   });
+
+export interface TeamMessage {
+  id: string;
+  owner_id?: string;
+  room_id: string;
+  sender_id: string;
+  sender_name: string;
+  sender_role: "admin" | "employee";
+  message_type: "text" | "location" | "call_log";
+  body: string;
+  metadata?: Record<string, unknown>;
+  created_at: string;
+}
+
+export const getTeamMessages = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    z.object({
+      room_id: z.string().trim().min(1).max(160),
+      limit: z.number().int().min(1).max(200).optional().default(100),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    const res = await context.supabase
+      .from("team_messages")
+      .select("*")
+      .eq("owner_id", context.userId)
+      .eq("room_id", data.room_id)
+      .order("created_at", { ascending: false })
+      .limit(data.limit);
+
+    if (res.error) {
+      if (isMissingTable(res.error)) return [] as TeamMessage[];
+      throw new Error(res.error.message || "Could not load team messages.");
+    }
+
+    return ((res.data ?? []) as TeamMessage[]).reverse();
+  });
+
+export const sendTeamMessage = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    z.object({
+      room_id: z.string().trim().min(1).max(160),
+      sender_id: z.string().trim().min(1).max(100),
+      sender_name: z.string().trim().min(1).max(120),
+      sender_role: z.enum(["admin", "employee"]),
+      message_type: z.enum(["text", "location", "call_log"]).optional().default("text"),
+      body: z.string().trim().min(1).max(2000),
+      metadata: z.record(z.string(), z.unknown()).optional().default({}),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    const res = await context.supabase
+      .from("team_messages")
+      .insert({
+        owner_id: context.userId,
+        room_id: data.room_id,
+        sender_id: data.sender_id,
+        sender_name: data.sender_name,
+        sender_role: data.sender_role,
+        message_type: data.message_type,
+        body: data.body,
+        metadata: data.metadata ?? {},
+      })
+      .select("*")
+      .single();
+
+    if (res.error) {
+      throw new Error(res.error.message || "Could not send message.");
+    }
+
+    return res.data as TeamMessage;
+  });

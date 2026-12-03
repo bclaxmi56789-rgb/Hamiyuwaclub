@@ -43,6 +43,7 @@ import {
   EyeOff,
   Fingerprint,
   QrCode,
+  MessageSquare,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -77,7 +78,23 @@ import type { Employee } from "@/lib/receipt-rules";
 import { SignInPanel } from "@/components/email-sign-in";
 import { ScrollNavigationButtons } from "@/components/scroll-nav-buttons";
 import { useTeamLocationBroadcast, type TeamMemberRole } from "@/lib/team-location";
+import { TeamCommsProvider, useTeamComms } from "@/lib/team-comms";
+import { TeamCallOverlay } from "@/components/team-call-overlay";
 export { SignInPanel };
+
+function ChatUnreadBadge({ collapsed }: { collapsed: boolean }) {
+  const { totalUnread } = useTeamComms();
+  if (totalUnread <= 0) return null;
+  return (
+    <span
+      className={`ml-auto rounded-full bg-destructive px-1.5 py-0.5 text-[10px] font-black text-destructive-foreground ${
+        collapsed ? "lg:hidden" : ""
+      }`}
+    >
+      {totalUnread}
+    </span>
+  );
+}
 
 /**
  * Automatically captures & broadcasts GPS in the background whenever an employee
@@ -236,6 +253,7 @@ const menuGroups = [
   {
     title: "प्रशासन र रिपोर्ट (ADMIN & AI)",
     items: [
+      { to: "/chat", label: "Team Chat & Call", nplabel: "टिम च्याट र कल", icon: MessageSquare },
       { to: "/ai-assistant", label: "AI Assistant", nplabel: "एआई सहायक", icon: Bot },
       {
         to: "/settings",
@@ -467,7 +485,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           "/dashboard", "/trip-driver", "/collection-map", "/",
           "/receipts", "/receipts-payments", "/expenses", "/assets",
           "/masters", "/members", "/attendance", "/plans", "/vendors", "/items",
-          "/reports", "/minutes", "/events",
+          "/reports", "/minutes", "/events", "/chat",
         ];
         let cachedPerms: EmployeePermission[] = [];
         try {
@@ -970,8 +988,27 @@ export function AppShell({ children }: { children: ReactNode }) {
     );
   }
 
+  const selfEmp = activeEmployeeId ? employees.find((e) => e.id === activeEmployeeId) : null;
+  const commsSelfId = currentRole === "employee" && activeEmployeeId ? activeEmployeeId : "admin";
+  const commsSelfName =
+    currentRole === "employee" && selfEmp
+      ? selfEmp.name
+      : userEmail
+        ? `Admin (${userEmail.split("@")[0]})`
+        : "Admin";
+  const commsSelfRole: "admin" | "employee" =
+    currentRole === "employee" && activeEmployeeId ? "employee" : "admin";
+
   return (
     <AppContext.Provider value={appContextValue}>
+      <TeamCommsProvider
+        userId={userId}
+        selfId={commsSelfId}
+        selfName={commsSelfName}
+        selfRole={commsSelfRole}
+        selfDesignation={selfEmp?.designation || (commsSelfRole === "admin" ? "प्रशासक" : "कर्मचारी")}
+        active={Boolean(signedIn && pinUnlocked && userId)}
+      >
       {(() => {
         if (!signedIn || !pinUnlocked || !userId || currentRole !== "employee" || !activeEmployeeId) {
           return null;
@@ -1176,6 +1213,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                                 ({item.label})
                               </span>
                             </span>
+                            {item.to === "/chat" && <ChatUnreadBadge collapsed={collapsed} />}
                             {isReadOnly && (
                               <span
                                 className={`ml-auto rounded bg-info/20 px-1 py-0.2 text-[8px] font-bold text-info ${collapsed ? "lg:hidden" : ""}`}
@@ -1349,6 +1387,8 @@ export function AppShell({ children }: { children: ReactNode }) {
           <ScrollNavigationButtons scrollRef={contentRef} />
         </div>
       </div>
+      <TeamCallOverlay />
+      </TeamCommsProvider>
     </AppContext.Provider>
   );
 }
