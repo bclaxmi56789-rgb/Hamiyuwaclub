@@ -76,7 +76,78 @@ import {
 import type { Employee } from "@/lib/receipt-rules";
 import { SignInPanel } from "@/components/email-sign-in";
 import { ScrollNavigationButtons } from "@/components/scroll-nav-buttons";
+import { useTeamLocationBroadcast, type TeamMemberRole } from "@/lib/team-location";
 export { SignInPanel };
+
+/**
+ * Automatically captures & broadcasts GPS in the background whenever an employee
+ * who has access to the Driver (/trip-driver) or Collector (/collection-map) tab
+ * opens the app — regardless of which page/tab they are currently viewing.
+ */
+function AutoFieldGpsBroadcaster({
+  userId,
+  userEmail,
+  employeeId,
+  name,
+  designation,
+  role,
+}: {
+  userId: string;
+  userEmail: string | null;
+  employeeId: string;
+  name: string;
+  designation: string;
+  role: TeamMemberRole;
+}) {
+  const broadcast = useTeamLocationBroadcast({
+    userId,
+    userEmail,
+    employeeId,
+    name,
+    designation,
+    role,
+    active: true,
+  });
+
+  const lastCoordsRef = useRef<{ lat: number; lng: number } | null>(null);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !("geolocation" in navigator)) return;
+
+    const handlePos = (pos: GeolocationPosition) => {
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      lastCoordsRef.current = { lat, lng };
+      broadcast(lat, lng);
+    };
+
+    navigator.geolocation.getCurrentPosition(handlePos, () => {}, {
+      enableHighAccuracy: true,
+      maximumAge: 15_000,
+      timeout: 15_000,
+    });
+
+    const watchId = navigator.geolocation.watchPosition(handlePos, () => {}, {
+      enableHighAccuracy: true,
+      maximumAge: 10_000,
+      timeout: 20_000,
+    });
+
+    // Heartbeat every 20s so stationary drivers/collectors stay live on Dashboard
+    const heartbeat = setInterval(() => {
+      if (lastCoordsRef.current) {
+        broadcast(lastCoordsRef.current.lat, lastCoordsRef.current.lng);
+      }
+    }, 20_000);
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+      clearInterval(heartbeat);
+    };
+  }, [broadcast]);
+
+  return null;
+}
 
 type AppState = {
   ward: string;
@@ -901,6 +972,37 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   return (
     <AppContext.Provider value={appContextValue}>
+      {(() => {
+        if (!signedIn || !pinUnlocked || !userId || currentRole !== "employee" || !activeEmployeeId) {
+          return null;
+        }
+        const hasDriverTab = canViewPage(permissions, activeEmployeeId, "/trip-driver");
+        const hasCollectorTab = canViewPage(permissions, activeEmployeeId, "/collection-map");
+        if (!hasDriverTab && !hasCollectorTab) return null;
+
+        const emp = employees.find((e) => e.id === activeEmployeeId);
+        const empName = emp?.name || (userEmail ? userEmail.split("@")[0] : "कर्मचारी");
+        const empDesig = emp?.designation || "";
+        const autoRole: TeamMemberRole =
+          hasDriverTab && !hasCollectorTab
+            ? "driver"
+            : hasCollectorTab && !hasDriverTab
+              ? "collector"
+              : /driver|चालक/i.test(empDesig)
+                ? "driver"
+                : "collector";
+
+        return (
+          <AutoFieldGpsBroadcaster
+            userId={userId}
+            userEmail={userEmail}
+            employeeId={activeEmployeeId}
+            name={empName}
+            designation={empDesig || (autoRole === "driver" ? "चालक" : "संकलक")}
+            role={autoRole}
+          />
+        );
+      })()}
       <div
         className={`min-h-screen overflow-x-hidden lg:grid lg:h-screen lg:overflow-hidden ${collapsed ? "lg:grid-cols-[72px_minmax(0,1fr)]" : "lg:grid-cols-[265px_minmax(0,1fr)]"}`}
       >

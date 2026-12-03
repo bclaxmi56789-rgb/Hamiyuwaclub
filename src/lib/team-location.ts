@@ -23,6 +23,26 @@ export function getTeamLocationChannel(userId: string | null): string {
   return userId ? `${TEAM_LOCATION_CHANNEL}-${userId}` : TEAM_LOCATION_CHANNEL;
 }
 
+// Reference counter per channelName so unmounting one hook (e.g. leaving /trip-driver)
+// never tears down the shared Supabase Realtime channel for other active hooks (e.g. AppShell).
+const channelRefCounts = new Map<string, number>();
+const memberKeyRefCounts = new Map<string, number>();
+
+function acquireChannel(channelName: string, presenceKey?: string) {
+  channelRefCounts.set(channelName, (channelRefCounts.get(channelName) ?? 0) + 1);
+  return supabase.channel(channelName, presenceKey ? { config: { presence: { key: presenceKey } } } : undefined);
+}
+
+function releaseChannel(channelName: string, channel: ReturnType<typeof supabase.channel>) {
+  const next = (channelRefCounts.get(channelName) ?? 1) - 1;
+  if (next <= 0) {
+    channelRefCounts.delete(channelName);
+    void supabase.removeChannel(channel);
+  } else {
+    channelRefCounts.set(channelName, next);
+  }
+}
+
 export type TeamConnectionStatus = "connecting" | "live" | "offline";
 
 export type TeamMemberRole = "collector" | "driver" | "admin" | "other";
@@ -140,9 +160,10 @@ export function useTeamLocationBroadcast({
     channelStatusRef.current = "connecting";
     statusCbRef.current?.("connecting");
 
-    const channel = supabase.channel(channelName, {
-      config: { presence: { key: memberKey } },
-    });
+    const countKey = `${channelName}::${memberKey}`;
+    memberKeyRefCounts.set(countKey, (memberKeyRefCounts.get(countKey) ?? 0) + 1);
+
+    const channel = acquireChannel(channelName, memberKey);
 
     channel.subscribe((status) => {
       if (status === "SUBSCRIBED") {
@@ -162,8 +183,14 @@ export function useTeamLocationBroadcast({
     return () => {
       channelStatusRef.current = "offline";
       statusCbRef.current?.("offline");
-      void channel.untrack();
-      void supabase.removeChannel(channel);
+      const nextMemberCount = (memberKeyRefCounts.get(countKey) ?? 1) - 1;
+      if (nextMemberCount <= 0) {
+        memberKeyRefCounts.delete(countKey);
+        void channel.untrack();
+      } else {
+        memberKeyRefCounts.set(countKey, nextMemberCount);
+      }
+      releaseChannel(channelName, channel);
       channelRef.current = null;
     };
   }, [memberKey, channelName]);
@@ -237,35 +264,36 @@ export function useTeamLocationSubscribe(
     }
     let cancelled = false;
 
-    const channel = supabase.channel(channelName, {
-      config: { presence: { key: viewerKey } },
-    });
+    const channel = acquireChannel(channelName, viewerKey);
 
     const sync = () => {
       if (cancelled) return;
       const state = channel.presenceState<TeamMemberLocation>();
-      const list: TeamMemberLocation[] = [];
+      const byId = new Map<string, TeamMemberLocation>();
       for (const [key, presences] of Object.entries(state)) {
         if (key.startsWith("viewer-")) continue;
         const latest = [...presences].sort(
           (a, b) => (b as TeamMemberLocation).updatedAt - (a as TeamMemberLocation).updatedAt,
         )[0] as TeamMemberLocation | undefined;
         if (latest?.lat && latest?.lng) {
-          list.push({
-            ...latest,
-            id: latest.id || key,
-          });
+          const id = latest.id || key;
+          const existing = byId.get(id);
+          if (!existing || latest.updatedAt >= existing.updatedAt) {
+            byId.set(id, { ...latest, id });
+          }
         }
       }
-      cbRef.current(list);
+      cbRef.current(Array.from(byId.values()));
     };
 
     channel.on("presence", { event: "sync" }, sync);
-    channel.subscribe();
+    channel.subscribe((status) => {
+      if (status === "SUBSCRIBED") sync();
+    });
 
     return () => {
       cancelled = true;
-      void supabase.removeChannel(channel);
+      releaseChannel(channelName, channel);
     };
   }, [viewerKey, channelName, userId]);
 }
