@@ -171,8 +171,17 @@ function ChatPage() {
         role: "employee",
       });
     }
+    list.sort((a, b) => {
+      const aOnline = onlineUsers[a.id] ? 1 : 0;
+      const bOnline = onlineUsers[b.id] ? 1 : 0;
+      if (aOnline !== bOnline) return bOnline - aOnline;
+      const aLast = lastSeenUsers[a.id] ?? 0;
+      const bLast = lastSeenUsers[b.id] ?? 0;
+      if (aLast !== bLast) return bLast - aLast;
+      return a.name.localeCompare(b.name);
+    });
     return list;
-  }, [employees, activeEmployeeId, selfId]);
+  }, [employees, activeEmployeeId, selfId, onlineUsers, lastSeenUsers]);
 
   const groupsQuery = useQuery({
     queryKey: ["team-groups", userId, selfId],
