@@ -204,7 +204,9 @@ export function getPageAccessLevel(
       p.employee_id === employeeId &&
       (p.page_path === path || (path === "" && p.page_path === "/")),
   );
-  return perm ? perm.access_level : "no_access"; // Strict mode: unconfigured pages default to no_access
+  if (perm) return perm.access_level;
+  if (path === "/chat") return "full_access"; // Team Chat & Call is available to all staff by default unless restricted
+  return "no_access"; // Strict mode: unconfigured pages default to no_access
 }
 
 /**
