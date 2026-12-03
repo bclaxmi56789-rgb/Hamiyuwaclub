@@ -24,6 +24,10 @@ import {
   ShieldCheck,
   ExternalLink,
   RefreshCw,
+  Check,
+  CheckCheck,
+  Reply,
+  X,
 } from "lucide-react";
 
 export const Route = createFileRoute("/chat")({
@@ -60,6 +64,18 @@ function formatMsgTime(iso: string): string {
   }
 }
 
+function formatLastSeen(ts: number | undefined, nowMs: number): string {
+  if (!ts) return "अफलाइन";
+  const diffSec = Math.max(0, Math.floor((nowMs - ts) / 1000));
+  if (diffSec < 60) return "भर्खरै (Just now)";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin} मिनेट पहिले (${diffMin}m ago)`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr} घण्टा पहिले (${diffHr}h ago)`;
+  const diffDays = Math.floor(diffHr / 24);
+  return `${diffDays} दिन पहिले (${diffDays}d ago)`;
+}
+
 function ChatPage() {
   const { signedIn, userId, isPageReadOnly } = useWorkspace();
   const { employees, activeEmployeeId } = useAppState();
@@ -71,10 +87,15 @@ function ChatPage() {
     selfName,
     selfRole,
     onlineUsers,
+    lastSeenUsers,
+    messageStatusMap,
+    typingByRoom,
     callStatus,
     startCall,
     broadcastChatMessage,
     subscribeChatMessages,
+    sendTyping,
+    markMessagesSeen,
     unreadByRoom,
     setActiveRoomId,
   } = useTeamComms();
@@ -82,15 +103,34 @@ function ChatPage() {
   const getMessagesFn = useServerFn(getTeamMessages);
   const sendMessageFn = useServerFn(sendTeamMessage);
 
-  // Selected target: "general" for group chat, or peer ID for 1-to-1 DM
   const [selectedTarget, setSelectedTarget] = useState<string>("general");
   const [mobileShowChat, setMobileShowChat] = useState(false);
   const [draft, setDraft] = useState("");
+  const [replyingTo, setReplyingTo] = useState<{
+    id: string;
+    sender_name: string;
+    body: string;
+  } | null>(null);
   const [sending, setSending] = useState(false);
   const [sharingGps, setSharingGps] = useState(false);
   const [err, setErr] = useState("");
   const [liveMessages, setLiveMessages] = useState<TeamMessage[]>([]);
+  const [nowTick, setNowTick] = useState(() => Date.now());
   const bottomRef = useRef<HTMLDivElement>(null);
+  const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Refresh "X min ago" labels every 30s
+  useEffect(() => {
+    const t = setInterval(() => setNowTick(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Request browser notification permission gently when visiting /chat
+  useEffect(() => {
+    if (typeof Notification !== "undefined" && Notification.permission === "default") {
+      void Notification.requestPermission().catch(() => {});
+    }
+  }, []);
 
   const peers: PeerEntry[] = useMemo(() => {
     const list: PeerEntry[] = [];
@@ -124,9 +164,9 @@ function ChatPage() {
     [selectedTarget, selfId],
   );
 
-  // Inform TeamCommsProvider which room is currently open so unread counts clear
   useEffect(() => {
     setActiveRoomId(activeRoomId);
+    setReplyingTo(null);
     return () => setActiveRoomId(null);
   }, [activeRoomId, setActiveRoomId]);
 
@@ -136,14 +176,18 @@ function ChatPage() {
     enabled: signedIn && Boolean(userId) && Boolean(activeRoomId),
   });
 
-  // Reset live appended buffer whenever fetched history updates
   useEffect(() => {
     if (Array.isArray(messagesQuery.data)) {
       setLiveMessages(messagesQuery.data);
+      const unseenIds = messagesQuery.data
+        .filter((m) => m.sender_id !== selfId)
+        .map((m) => m.id);
+      if (unseenIds.length > 0) {
+        markMessagesSeen(activeRoomId, unseenIds);
+      }
     }
-  }, [messagesQuery.data, activeRoomId]);
+  }, [messagesQuery.data, activeRoomId, selfId, markMessagesSeen]);
 
-  // Listen for real-time incoming messages for the active room
   useEffect(() => {
     return subscribeChatMessages((msg) => {
       if (msg.room_id !== activeRoomId) return;
@@ -151,19 +195,38 @@ function ChatPage() {
         if (prev.some((m) => m.id === msg.id)) return prev;
         return [...prev, msg];
       });
+      if (msg.sender_id !== selfId) {
+        markMessagesSeen(activeRoomId, [msg.id]);
+      }
     });
-  }, [activeRoomId, subscribeChatMessages]);
+  }, [activeRoomId, subscribeChatMessages, selfId, markMessagesSeen]);
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [liveMessages.length, activeRoomId]);
+
+  function handleDraftChange(val: string) {
+    setDraft(val);
+    sendTyping(activeRoomId, Boolean(val.trim()));
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    if (val.trim()) {
+      typingTimeoutRef.current = setTimeout(() => {
+        sendTyping(activeRoomId, false);
+      }, 2500);
+    }
+  }
 
   async function handleSendText() {
     const text = draft.trim();
     if (!text || sending || readOnly) return;
     setSending(true);
     setErr("");
+    sendTyping(activeRoomId, false);
     try {
+      const metadata: Record<string, unknown> = {};
+      if (replyingTo) {
+        metadata.replyTo = replyingTo;
+      }
       const saved = await sendMessageFn({
         data: {
           room_id: activeRoomId,
@@ -172,9 +235,11 @@ function ChatPage() {
           sender_role: selfRole,
           message_type: "text",
           body: text,
+          metadata,
         },
       });
       setDraft("");
+      setReplyingTo(null);
       broadcastChatMessage(saved);
       void queryClient.invalidateQueries({ queryKey: ["team-messages", userId, activeRoomId] });
     } catch (e) {
@@ -221,10 +286,11 @@ function ChatPage() {
   }
 
   const onlineCount = Object.keys(onlineUsers).length;
+  const activeTypingUsers = Object.values(typingByRoom[activeRoomId] ?? {});
 
   return (
     <WorkspacePage title="टिम च्याट र कल (Team Chat & Call)">
-      <div className="grid grid-cols-1 md:grid-cols-[290px_minmax(0,1fr)] gap-4 h-[calc(100vh-11rem)] min-h-[460px]">
+      <div className="grid grid-cols-1 md:grid-cols-[300px_minmax(0,1fr)] gap-4 h-[calc(100vh-11rem)] min-h-[460px]">
         {/* ── Left Panel: Group + Direct Contacts ── */}
         <div
           className={`flex flex-col rounded-xl border bg-card shadow-2xs overflow-hidden ${
@@ -277,6 +343,9 @@ function ChatPage() {
               const room = dmRoomId(selfId, peer.id);
               const unread = unreadByRoom[room] ?? 0;
               const isOnline = Boolean(onlineUsers[peer.id]);
+              const lastSeenText = isOnline
+                ? "🟢 अनलाइन"
+                : formatLastSeen(lastSeenUsers[peer.id], nowTick);
               const isSelected = selectedTarget === peer.id;
 
               return (
@@ -304,13 +373,13 @@ function ChatPage() {
                         className={`absolute bottom-0 right-0 size-2.5 rounded-full border-2 border-card ${
                           isOnline ? "bg-emerald-500" : "bg-slate-400"
                         }`}
-                        title={isOnline ? "Online" : "Offline"}
+                        title={lastSeenText}
                       />
                     </div>
                     <div className="min-w-0">
                       <div className="truncate text-sm font-bold text-foreground">{peer.name}</div>
                       <div className="truncate text-[11px] text-muted-foreground">
-                        {peer.designation} · {isOnline ? "अनलाइन" : "अफलाइन"}
+                        {peer.designation} · {lastSeenText}
                       </div>
                     </div>
                   </button>
@@ -377,9 +446,19 @@ function ChatPage() {
                   </span>
                 </div>
                 <div className="text-[11px] text-muted-foreground">
-                  {activePeer
-                    ? `${activePeer.designation} · ${onlineUsers[activePeer.id] ? "🟢 अनलाइन" : "अफलाइन"}`
-                    : `${onlineCount} सदस्य हाल अनलाइन`}
+                  {activeTypingUsers.length > 0 ? (
+                    <span className="font-bold text-primary animate-pulse">
+                      {activeTypingUsers.map((u) => u.name).join(", ")} लेख्दै हुनुहुन्छ (typing…)
+                    </span>
+                  ) : activePeer ? (
+                    `${activePeer.designation} · ${
+                      onlineUsers[activePeer.id]
+                        ? "🟢 अनलाइन (Online)"
+                        : `अन्तिम सक्रिय: ${formatLastSeen(lastSeenUsers[activePeer.id], nowTick)}`
+                    }`
+                  ) : (
+                    `${onlineCount} सदस्य हाल अनलाइन`
+                  )}
                 </div>
               </div>
             </div>
@@ -436,45 +515,112 @@ function ChatPage() {
                 const isMine = m.sender_id === selfId;
                 const lat = typeof m.metadata?.lat === "number" ? m.metadata.lat : null;
                 const lng = typeof m.metadata?.lng === "number" ? m.metadata.lng : null;
+                const replyMeta = m.metadata?.replyTo as
+                  | { id?: string; sender_name?: string; body?: string }
+                  | undefined;
+                const deliveryStatus = messageStatusMap[m.id] ?? "sent";
 
                 return (
                   <div
                     key={m.id}
-                    className={`flex flex-col ${isMine ? "items-end" : "items-start"}`}
+                    className={`group flex flex-col ${isMine ? "items-end" : "items-start"}`}
                   >
-                    <div
-                      className={`max-w-[82%] sm:max-w-[70%] rounded-2xl px-3.5 py-2 text-sm shadow-2xs ${
-                        isMine
-                          ? "bg-primary text-primary-foreground rounded-br-xs"
-                          : "bg-card border text-foreground rounded-bl-xs"
-                      }`}
-                    >
-                      {!isMine && (
-                        <div className="mb-0.5 text-[11px] font-extrabold text-primary">
-                          {m.sender_name}
-                        </div>
-                      )}
-                      <div className="whitespace-pre-wrap break-words">{m.body}</div>
-                      {m.message_type === "location" && lat !== null && lng !== null && (
-                        <a
-                          href={`https://www.google.com/maps?q=${lat},${lng}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className={`mt-1.5 inline-flex items-center gap-1 text-xs font-bold underline ${
-                            isMine ? "text-primary-foreground" : "text-primary"
-                          }`}
+                    <div className="flex items-end gap-1.5 max-w-[85%] sm:max-w-[72%]">
+                      {isMine && !readOnly && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReplyingTo({ id: m.id, sender_name: m.sender_name, body: m.body })
+                          }
+                          className="opacity-0 group-hover:opacity-100 focus:opacity-100 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-opacity"
+                          title="Reply"
                         >
-                          <ExternalLink className="size-3" />
-                          Google Maps मा हेर्नुहोस्
-                        </a>
+                          <Reply className="size-3.5" />
+                        </button>
                       )}
+
                       <div
-                        className={`mt-1 text-[10px] text-right ${
-                          isMine ? "text-primary-foreground/75" : "text-muted-foreground"
+                        className={`rounded-2xl px-3.5 py-2 text-sm shadow-2xs ${
+                          isMine
+                            ? "bg-primary text-primary-foreground rounded-br-xs"
+                            : "bg-card border text-foreground rounded-bl-xs"
                         }`}
                       >
-                        {formatMsgTime(m.created_at)}
+                        {!isMine && (
+                          <div className="mb-0.5 text-[11px] font-extrabold text-primary">
+                            {m.sender_name}
+                          </div>
+                        )}
+
+                        {replyMeta?.body && (
+                          <div
+                            className={`mb-1.5 rounded-lg border-l-2 px-2 py-1 text-[11px] ${
+                              isMine
+                                ? "border-primary-foreground/60 bg-primary-foreground/15 text-primary-foreground/90"
+                                : "border-primary bg-muted/60 text-muted-foreground"
+                            }`}
+                          >
+                            <div className="font-bold">{replyMeta.sender_name || "Reply"}</div>
+                            <div className="truncate max-w-[220px]">{replyMeta.body}</div>
+                          </div>
+                        )}
+
+                        <div className="whitespace-pre-wrap break-words">{m.body}</div>
+                        {m.message_type === "location" && lat !== null && lng !== null && (
+                          <a
+                            href={`https://www.google.com/maps?q=${lat},${lng}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={`mt-1.5 inline-flex items-center gap-1 text-xs font-bold underline ${
+                              isMine ? "text-primary-foreground" : "text-primary"
+                            }`}
+                          >
+                            <ExternalLink className="size-3" />
+                            Google Maps मा हेर्नुहोस्
+                          </a>
+                        )}
+
+                        <div
+                          className={`mt-1 flex items-center justify-end gap-1 text-[10px] ${
+                            isMine ? "text-primary-foreground/80" : "text-muted-foreground"
+                          }`}
+                        >
+                          <span>{formatMsgTime(m.created_at)}</span>
+                          {isMine && (
+                            <span
+                              className="inline-flex items-center gap-0.5 font-semibold"
+                              title={
+                                deliveryStatus === "seen"
+                                  ? "Seen"
+                                  : deliveryStatus === "delivered"
+                                    ? "Delivered"
+                                    : "Sent"
+                              }
+                            >
+                              {deliveryStatus === "seen" ? (
+                                <CheckCheck className="size-3.5 text-sky-300" />
+                              ) : deliveryStatus === "delivered" ? (
+                                <CheckCheck className="size-3.5" />
+                              ) : (
+                                <Check className="size-3" />
+                              )}
+                            </span>
+                          )}
+                        </div>
                       </div>
+
+                      {!isMine && !readOnly && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReplyingTo({ id: m.id, sender_name: m.sender_name, body: m.body })
+                          }
+                          className="opacity-0 group-hover:opacity-100 focus:opacity-100 rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground transition-opacity"
+                          title="Reply"
+                        >
+                          <Reply className="size-3.5" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 );
@@ -486,6 +632,24 @@ function ChatPage() {
           {err && (
             <div className="border-t bg-destructive/10 px-4 py-1.5 text-xs font-semibold text-destructive">
               {err}
+            </div>
+          )}
+
+          {/* Reply Preview Banner */}
+          {replyingTo && (
+            <div className="flex items-center justify-between gap-2 border-t bg-muted/40 px-4 py-2 text-xs">
+              <div className="min-w-0 border-l-2 border-primary pl-2">
+                <div className="font-bold text-primary">Replying to {replyingTo.sender_name}</div>
+                <div className="truncate text-muted-foreground">{replyingTo.body}</div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReplyingTo(null)}
+                className="rounded p-1 text-muted-foreground hover:bg-accent"
+                aria-label="Cancel reply"
+              >
+                <X className="size-3.5" />
+              </button>
             </div>
           )}
 
@@ -510,7 +674,7 @@ function ChatPage() {
             </Button>
             <Input
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => handleDraftChange(e.target.value)}
               placeholder={
                 readOnly
                   ? "हेर्न मात्र पहुँच (Read-only)"

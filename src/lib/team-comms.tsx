@@ -10,6 +10,7 @@ import {
 } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import type { TeamMessage } from "@/lib/workspace.functions";
+import { toast } from "sonner";
 
 const PROJECT_ID = "tjawgszwbozvxqugdnva";
 
@@ -28,6 +29,7 @@ export interface OnlineTeamMember {
 
 export type CallType = "audio" | "video";
 export type CallStatus = "idle" | "outgoing" | "incoming" | "connected";
+export type MsgDeliveryStatus = "sent" | "delivered" | "seen";
 
 export interface ActiveCallInfo {
   callId: string;
@@ -43,6 +45,9 @@ interface TeamCommsContextValue {
   selfName: string;
   selfRole: "admin" | "employee";
   onlineUsers: Record<string, OnlineTeamMember>;
+  lastSeenUsers: Record<string, number>;
+  messageStatusMap: Record<string, MsgDeliveryStatus>;
+  typingByRoom: Record<string, Record<string, { name: string; at: number }>>;
   callStatus: CallStatus;
   activeCall: ActiveCallInfo | null;
   localStream: MediaStream | null;
@@ -62,6 +67,8 @@ interface TeamCommsContextValue {
   toggleCamera: () => void;
   broadcastChatMessage: (msg: TeamMessage) => void;
   subscribeChatMessages: (cb: (msg: TeamMessage) => void) => () => void;
+  sendTyping: (roomId: string, isTyping: boolean) => void;
+  markMessagesSeen: (roomId: string, msgIds: string[]) => void;
   unreadByRoom: Record<string, number>;
   totalUnread: number;
   markRoomRead: (roomId: string) => void;
@@ -101,6 +108,21 @@ export function TeamCommsProvider({
   children: ReactNode;
 }) {
   const [onlineUsers, setOnlineUsers] = useState<Record<string, OnlineTeamMember>>({});
+  const [lastSeenUsers, setLastSeenUsers] = useState<Record<string, number>>(() => {
+    if (typeof window === "undefined" || !userId) return {};
+    try {
+      return JSON.parse(localStorage.getItem(`hami_last_seen_${userId}`) || "{}") as Record<
+        string,
+        number
+      >;
+    } catch {
+      return {};
+    }
+  });
+  const [messageStatusMap, setMessageStatusMap] = useState<Record<string, MsgDeliveryStatus>>({});
+  const [typingByRoom, setTypingByRoom] = useState<
+    Record<string, Record<string, { name: string; at: number }>>
+  >({});
   const [callStatus, setCallStatus] = useState<CallStatus>("idle");
   const [activeCall, setActiveCall] = useState<ActiveCallInfo | null>(null);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
@@ -256,30 +278,135 @@ export function TeamCommsProvider({
     const syncPresence = () => {
       const state = channel.presenceState<OnlineTeamMember>();
       const next: Record<string, OnlineTeamMember> = {};
+      const now = Date.now();
+      const seenUpdates: Record<string, number> = {};
       for (const [key, presences] of Object.entries(state)) {
         const latest = [...presences].sort((a, b) => (b.onlineAt || 0) - (a.onlineAt || 0))[0];
         if (latest) {
-          next[latest.id || key] = { ...latest, id: latest.id || key };
+          const id = latest.id || key;
+          next[id] = { ...latest, id };
+          seenUpdates[id] = now;
         }
       }
       setOnlineUsers(next);
+      if (Object.keys(seenUpdates).length > 0) {
+        setLastSeenUsers((prev) => {
+          const merged = { ...prev, ...seenUpdates };
+          try {
+            localStorage.setItem(`hami_last_seen_${userId}`, JSON.stringify(merged));
+          } catch {}
+          return merged;
+        });
+      }
+    };
+
+    const playMsgChime = () => {
+      try {
+        const Ctx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        const ctx = new Ctx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(784, ctx.currentTime);
+        osc.frequency.setValueAtTime(1046, ctx.currentTime + 0.08);
+        gain.gain.setValueAtTime(0.06, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.26);
+      } catch {
+        // ignore audio restriction
+      }
     };
 
     channel
       .on("presence", { event: "sync" }, syncPresence)
+      .on("presence", { event: "leave" }, ({ key, leftPresences }) => {
+        const leftId = (leftPresences?.[0] as OnlineTeamMember | undefined)?.id || key;
+        if (!leftId) return;
+        const now = Date.now();
+        setLastSeenUsers((prev) => {
+          const merged = { ...prev, [leftId]: now };
+          try {
+            localStorage.setItem(`hami_last_seen_${userId}`, JSON.stringify(merged));
+          } catch {}
+          return merged;
+        });
+      })
       .on("broadcast", { event: "chat:msg" }, ({ payload }) => {
         const msg = payload?.message as TeamMessage | undefined;
         if (!msg) return;
         chatListenersRef.current.forEach((cb) => cb(msg));
-        if (
-          msg.sender_id !== selfRef.current.selfId &&
-          activeRoomRef.current !== msg.room_id
-        ) {
-          setUnreadByRoom((prev) => ({
-            ...prev,
-            [msg.room_id]: (prev[msg.room_id] ?? 0) + 1,
-          }));
+        if (msg.sender_id !== selfRef.current.selfId) {
+          const isViewing =
+            activeRoomRef.current === msg.room_id &&
+            typeof document !== "undefined" &&
+            !document.hidden;
+          sendSignal("chat:ack", {
+            roomId: msg.room_id,
+            msgIds: [msg.id],
+            status: isViewing ? "seen" : "delivered",
+            byId: selfRef.current.selfId,
+          });
+          if (!isViewing) {
+            setUnreadByRoom((prev) => ({
+              ...prev,
+              [msg.room_id]: (prev[msg.room_id] ?? 0) + 1,
+            }));
+            playMsgChime();
+            toast(`💬 ${msg.sender_name}`, {
+              description: msg.body.slice(0, 90),
+              duration: 5000,
+              action: {
+                label: "खोल्नुहोस्",
+                onClick: () => {
+                  window.location.href = "/chat";
+                },
+              },
+            });
+            if (
+              typeof Notification !== "undefined" &&
+              Notification.permission === "granted" &&
+              document.hidden
+            ) {
+              try {
+                new Notification(`💬 ${msg.sender_name}`, { body: msg.body.slice(0, 120) });
+              } catch {}
+            }
+          }
         }
+      })
+      .on("broadcast", { event: "chat:ack" }, ({ payload }) => {
+        if (!payload || payload.byId === selfRef.current.selfId) return;
+        const ids = Array.isArray(payload.msgIds) ? (payload.msgIds as string[]) : [];
+        const status = payload.status === "seen" ? "seen" : "delivered";
+        if (ids.length === 0) return;
+        setMessageStatusMap((prev) => {
+          const next = { ...prev };
+          for (const id of ids) {
+            if (next[id] !== "seen") next[id] = status;
+          }
+          return next;
+        });
+      })
+      .on("broadcast", { event: "chat:typing" }, ({ payload }) => {
+        if (!payload || payload.fromId === selfRef.current.selfId) return;
+        const rId = String(payload.roomId || "");
+        const fId = String(payload.fromId || "");
+        const fName = String(payload.fromName || "सहकर्मी");
+        if (!rId || !fId) return;
+        setTypingByRoom((prev) => {
+          const roomMap = { ...(prev[rId] ?? {}) };
+          if (payload.isTyping) {
+            roomMap[fId] = { name: fName, at: Date.now() };
+          } else {
+            delete roomMap[fId];
+          }
+          return { ...prev, [rId]: roomMap };
+        });
       })
       .on("broadcast", { event: "call:offer" }, ({ payload }) => {
         if (!payload || payload.toId !== selfRef.current.selfId) return;
@@ -521,11 +648,58 @@ export function TeamCommsProvider({
 
   const broadcastChatMessage = useCallback(
     (msg: TeamMessage) => {
+      setMessageStatusMap((prev) => ({ ...prev, [msg.id]: prev[msg.id] ?? "sent" }));
       chatListenersRef.current.forEach((cb) => cb(msg));
       sendSignal("chat:msg", { message: msg });
     },
     [sendSignal],
   );
+
+  const sendTyping = useCallback(
+    (roomId: string, isTyping: boolean) => {
+      sendSignal("chat:typing", {
+        roomId,
+        fromId: selfRef.current.selfId,
+        fromName: selfRef.current.selfName,
+        isTyping,
+      });
+    },
+    [sendSignal],
+  );
+
+  const markMessagesSeen = useCallback(
+    (roomId: string, msgIds: string[]) => {
+      if (!msgIds.length) return;
+      sendSignal("chat:ack", {
+        roomId,
+        msgIds,
+        status: "seen",
+        byId: selfRef.current.selfId,
+      });
+    },
+    [sendSignal],
+  );
+
+  // Expire stale typing indicators after 4s
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const now = Date.now();
+      setTypingByRoom((prev) => {
+        let changed = false;
+        const next: Record<string, Record<string, { name: string; at: number }>> = {};
+        for (const [rId, users] of Object.entries(prev)) {
+          const kept: Record<string, { name: string; at: number }> = {};
+          for (const [uId, info] of Object.entries(users)) {
+            if (now - info.at < 4000) kept[uId] = info;
+            else changed = true;
+          }
+          if (Object.keys(kept).length > 0) next[rId] = kept;
+        }
+        return changed ? next : prev;
+      });
+    }, 2000);
+    return () => clearInterval(timer);
+  }, []);
 
   const subscribeChatMessages = useCallback((cb: (msg: TeamMessage) => void) => {
     chatListenersRef.current.add(cb);
@@ -562,6 +736,9 @@ export function TeamCommsProvider({
       selfName,
       selfRole,
       onlineUsers,
+      lastSeenUsers,
+      messageStatusMap,
+      typingByRoom,
       callStatus,
       activeCall,
       localStream,
@@ -578,6 +755,8 @@ export function TeamCommsProvider({
       toggleCamera,
       broadcastChatMessage,
       subscribeChatMessages,
+      sendTyping,
+      markMessagesSeen,
       unreadByRoom,
       totalUnread,
       markRoomRead,
@@ -588,6 +767,9 @@ export function TeamCommsProvider({
       selfName,
       selfRole,
       onlineUsers,
+      lastSeenUsers,
+      messageStatusMap,
+      typingByRoom,
       callStatus,
       activeCall,
       localStream,
@@ -603,6 +785,8 @@ export function TeamCommsProvider({
       toggleCamera,
       broadcastChatMessage,
       subscribeChatMessages,
+      sendTyping,
+      markMessagesSeen,
       unreadByRoom,
       totalUnread,
       markRoomRead,

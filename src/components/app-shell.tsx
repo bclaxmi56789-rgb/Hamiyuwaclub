@@ -80,6 +80,7 @@ import { ScrollNavigationButtons } from "@/components/scroll-nav-buttons";
 import { useTeamLocationBroadcast, type TeamMemberRole } from "@/lib/team-location";
 import { TeamCommsProvider, useTeamComms } from "@/lib/team-comms";
 import { TeamCallOverlay } from "@/components/team-call-overlay";
+import { Toaster } from "@/components/ui/sonner";
 export { SignInPanel };
 
 function ChatUnreadBadge({ collapsed }: { collapsed: boolean }) {
@@ -1388,6 +1389,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </div>
       <TeamCallOverlay />
+      <Toaster position="top-right" richColors />
       </TeamCommsProvider>
     </AppContext.Provider>
   );
