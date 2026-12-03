@@ -18,6 +18,26 @@ export function dmRoomId(a: string, b: string): string {
   return `dm:${x}:${y}`;
 }
 
+export function groupRoomId(groupId: string): string {
+  return `grp:${groupId}`;
+}
+
+export function isParticipantInRoom(
+  roomId: string,
+  selfId: string,
+  groupMembers?: string[],
+): boolean {
+  if (roomId === "general") return true;
+  if (roomId.startsWith("dm:")) {
+    const [, a, b] = roomId.split(":");
+    return a === selfId || b === selfId;
+  }
+  if (roomId.startsWith("grp:")) {
+    return Array.isArray(groupMembers) && groupMembers.includes(selfId);
+  }
+  return false;
+}
+
 export interface OnlineTeamMember {
   id: string;
   name: string;
@@ -64,8 +84,11 @@ interface TeamCommsContextValue {
   endCall: () => void;
   toggleMic: () => void;
   toggleCamera: () => void;
-  broadcastChatMessage: (msg: TeamMessage) => void;
+  broadcastChatMessage: (msg: TeamMessage, groupMembers?: string[]) => void;
   subscribeChatMessages: (cb: (msg: TeamMessage) => void) => () => void;
+  registerGroupMembers: (roomId: string, memberIds: string[]) => void;
+  broadcastGroupSync: () => void;
+  subscribeGroupSync: (cb: () => void) => () => void;
   sendTyping: (roomId: string, isTyping: boolean) => void;
   markMessagesSeen: (roomId: string, msgIds: string[]) => void;
   unreadByRoom: Record<string, number>;
@@ -139,6 +162,8 @@ export function TeamCommsProvider({
   const activeCallRef = useRef<ActiveCallInfo | null>(null);
   const callStatusRef = useRef<CallStatus>("idle");
   const chatListenersRef = useRef<Set<(msg: TeamMessage) => void>>(new Set());
+  const groupSyncListenersRef = useRef<Set<() => void>>(new Set());
+  const groupMembersMapRef = useRef<Record<string, string[]>>({});
   const activeRoomRef = useRef<string | null>(null);
   const ringtoneTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -408,6 +433,16 @@ export function TeamCommsProvider({
       .on("broadcast", { event: "chat:msg" }, ({ payload }) => {
         const msg = payload?.message as TeamMessage | undefined;
         if (!msg) return;
+        const payloadMembers = Array.isArray(payload?.groupMembers)
+          ? (payload.groupMembers as string[])
+          : groupMembersMapRef.current[msg.room_id];
+        if (payloadMembers && msg.room_id.startsWith("grp:")) {
+          groupMembersMapRef.current[msg.room_id] = payloadMembers;
+        }
+        // Strict privacy: ignore DMs or private groups the current user is not part of
+        if (!isParticipantInRoom(msg.room_id, selfRef.current.selfId, payloadMembers)) {
+          return;
+        }
         chatListenersRef.current.forEach((cb) => cb(msg));
         if (msg.sender_id !== selfRef.current.selfId) {
           const isViewing =
@@ -454,8 +489,15 @@ export function TeamCommsProvider({
           }
         }
       })
+      .on("broadcast", { event: "group:sync" }, () => {
+        groupSyncListenersRef.current.forEach((cb) => cb());
+      })
       .on("broadcast", { event: "chat:ack" }, ({ payload }) => {
         if (!payload || payload.byId === selfRef.current.selfId) return;
+        const rId = String(payload.roomId || "");
+        if (rId && !isParticipantInRoom(rId, selfRef.current.selfId, groupMembersMapRef.current[rId])) {
+          return;
+        }
         const ids = Array.isArray(payload.msgIds) ? (payload.msgIds as string[]) : [];
         const status = payload.status === "seen" ? "seen" : "delivered";
         if (ids.length === 0) return;
@@ -473,6 +515,9 @@ export function TeamCommsProvider({
         const fId = String(payload.fromId || "");
         const fName = String(payload.fromName || "सहकर्मी");
         if (!rId || !fId) return;
+        if (!isParticipantInRoom(rId, selfRef.current.selfId, groupMembersMapRef.current[rId])) {
+          return;
+        }
         setTypingByRoom((prev) => {
           const roomMap = { ...(prev[rId] ?? {}) };
           if (payload.isTyping) {
@@ -745,13 +790,29 @@ export function TeamCommsProvider({
   }, [camOff]);
 
   const broadcastChatMessage = useCallback(
-    (msg: TeamMessage) => {
+    (msg: TeamMessage, groupMembers?: string[]) => {
       setMessageStatusMap((prev) => ({ ...prev, [msg.id]: prev[msg.id] ?? "sent" }));
       chatListenersRef.current.forEach((cb) => cb(msg));
-      sendSignal("chat:msg", { message: msg });
+      sendSignal("chat:msg", { message: msg, groupMembers });
     },
     [sendSignal],
   );
+
+  const registerGroupMembers = useCallback((roomId: string, memberIds: string[]) => {
+    groupMembersMapRef.current[roomId] = memberIds;
+  }, []);
+
+  const broadcastGroupSync = useCallback(() => {
+    groupSyncListenersRef.current.forEach((cb) => cb());
+    sendSignal("group:sync", {});
+  }, [sendSignal]);
+
+  const subscribeGroupSync = useCallback((cb: () => void) => {
+    groupSyncListenersRef.current.add(cb);
+    return () => {
+      groupSyncListenersRef.current.delete(cb);
+    };
+  }, []);
 
   const sendTyping = useCallback(
     (roomId: string, isTyping: boolean) => {
@@ -853,6 +914,9 @@ export function TeamCommsProvider({
       toggleCamera,
       broadcastChatMessage,
       subscribeChatMessages,
+      registerGroupMembers,
+      broadcastGroupSync,
+      subscribeGroupSync,
       sendTyping,
       markMessagesSeen,
       unreadByRoom,
@@ -883,6 +947,9 @@ export function TeamCommsProvider({
       toggleCamera,
       broadcastChatMessage,
       subscribeChatMessages,
+      registerGroupMembers,
+      broadcastGroupSync,
+      subscribeGroupSync,
       sendTyping,
       markMessagesSeen,
       unreadByRoom,

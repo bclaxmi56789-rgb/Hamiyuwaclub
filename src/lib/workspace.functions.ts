@@ -4224,15 +4224,119 @@ export interface TeamMessage {
   created_at: string;
 }
 
+export interface TeamGroup {
+  id: string;
+  owner_id?: string;
+  name: string;
+  member_ids: string[];
+  created_by: string;
+  created_at: string;
+}
+
+export const getTeamGroups = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    z.object({
+      viewer_id: z.string().trim().min(1).max(100),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    const res = await context.supabase
+      .from("team_groups")
+      .select("*")
+      .eq("owner_id", context.userId)
+      .order("created_at", { ascending: false });
+
+    if (res.error) {
+      if (isMissingTable(res.error)) return [] as TeamGroup[];
+      throw new Error(res.error.message || "Could not load chat groups.");
+    }
+
+    const all = (res.data ?? []) as TeamGroup[];
+    return all.filter(
+      (g) =>
+        g.created_by === data.viewer_id ||
+        (Array.isArray(g.member_ids) && g.member_ids.includes(data.viewer_id)),
+    );
+  });
+
+export const createTeamGroup = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    z.object({
+      name: z.string().trim().min(1).max(80),
+      member_ids: z.array(z.string().trim().min(1).max(100)).min(1),
+      created_by: z.string().trim().min(1).max(100),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    const members = Array.from(new Set([...data.member_ids, data.created_by]));
+    const res = await context.supabase
+      .from("team_groups")
+      .insert({
+        owner_id: context.userId,
+        name: data.name,
+        member_ids: members,
+        created_by: data.created_by,
+      })
+      .select("*")
+      .single();
+
+    if (res.error) {
+      throw new Error(res.error.message || "Could not create group.");
+    }
+    return res.data as TeamGroup;
+  });
+
+export const deleteTeamGroup = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(z.object({ id: z.string().trim().min(1) }))
+  .handler(async ({ data, context }) => {
+    const res = await context.supabase
+      .from("team_groups")
+      .delete()
+      .eq("id", data.id)
+      .eq("owner_id", context.userId);
+    if (res.error) {
+      throw new Error(res.error.message || "Could not delete group.");
+    }
+    return { ok: true };
+  });
+
 export const getTeamMessages = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .inputValidator(
     z.object({
       room_id: z.string().trim().min(1).max(160),
+      viewer_id: z.string().trim().min(1).max(100).optional(),
       limit: z.number().int().min(1).max(200).optional().default(100),
     }),
   )
   .handler(async ({ data, context }) => {
+    if (data.viewer_id) {
+      if (data.room_id.startsWith("dm:")) {
+        const [, p1, p2] = data.room_id.split(":");
+        if (data.viewer_id !== p1 && data.viewer_id !== p2) {
+          return [] as TeamMessage[];
+        }
+      } else if (data.room_id.startsWith("grp:")) {
+        const grpId = data.room_id.slice(4);
+        const grpRes = await context.supabase
+          .from("team_groups")
+          .select("member_ids, created_by")
+          .eq("owner_id", context.userId)
+          .eq("id", grpId)
+          .maybeSingle();
+        if (grpRes.data) {
+          const g = grpRes.data as { member_ids?: string[]; created_by?: string };
+          const isMember =
+            g.created_by === data.viewer_id ||
+            (Array.isArray(g.member_ids) && g.member_ids.includes(data.viewer_id));
+          if (!isMember) return [] as TeamMessage[];
+        }
+      }
+    }
+
     const res = await context.supabase
       .from("team_messages")
       .select("*")

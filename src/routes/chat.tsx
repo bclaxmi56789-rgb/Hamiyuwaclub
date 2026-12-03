@@ -4,11 +4,15 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { WorkspacePage, useWorkspace } from "@/components/workspace";
 import { useAppState } from "@/components/app-shell";
-import { dmRoomId, useTeamComms } from "@/lib/team-comms";
+import { dmRoomId, groupRoomId, useTeamComms } from "@/lib/team-comms";
 import {
   getTeamMessages,
   sendTeamMessage,
+  getTeamGroups,
+  createTeamGroup,
+  deleteTeamGroup,
   type TeamMessage,
+  type TeamGroup,
 } from "@/lib/workspace.functions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,6 +32,8 @@ import {
   CheckCheck,
   Reply,
   X,
+  Plus,
+  Trash2,
 } from "lucide-react";
 
 export const Route = createFileRoute("/chat")({
@@ -36,7 +42,7 @@ export const Route = createFileRoute("/chat")({
       { title: "Team Chat & Call — Sangstha" },
       {
         name: "description",
-        content: "Real-time team chat, direct messages, GPS location sharing, and voice/video calling.",
+        content: "Real-time team chat, direct messages, custom groups, GPS sharing, and voice/video calling.",
       },
     ],
   }),
@@ -94,6 +100,9 @@ function ChatPage() {
     startCall,
     broadcastChatMessage,
     subscribeChatMessages,
+    registerGroupMembers,
+    broadcastGroupSync,
+    subscribeGroupSync,
     sendTyping,
     markMessagesSeen,
     unreadByRoom,
@@ -102,7 +111,11 @@ function ChatPage() {
 
   const getMessagesFn = useServerFn(getTeamMessages);
   const sendMessageFn = useServerFn(sendTeamMessage);
+  const getGroupsFn = useServerFn(getTeamGroups);
+  const createGroupFn = useServerFn(createTeamGroup);
+  const deleteGroupFn = useServerFn(deleteTeamGroup);
 
+  // Selected target: "general", "grp:<id>", or peer ID for 1-to-1 DM
   const [selectedTarget, setSelectedTarget] = useState<string>("general");
   const [mobileShowChat, setMobileShowChat] = useState(false);
   const [draft, setDraft] = useState("");
@@ -116,6 +129,13 @@ function ChatPage() {
   const [err, setErr] = useState("");
   const [liveMessages, setLiveMessages] = useState<TeamMessage[]>([]);
   const [nowTick, setNowTick] = useState(() => Date.now());
+
+  // Create Group modal state
+  const [groupModalOpen, setGroupModalOpen] = useState(false);
+  const [newGroupName, setNewGroupName] = useState("");
+  const [newGroupMembers, setNewGroupMembers] = useState<string[]>([]);
+  const [creatingGroup, setCreatingGroup] = useState(false);
+
   const bottomRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -154,15 +174,46 @@ function ChatPage() {
     return list;
   }, [employees, activeEmployeeId, selfId]);
 
+  const groupsQuery = useQuery({
+    queryKey: ["team-groups", userId, selfId],
+    queryFn: () => getGroupsFn({ data: { viewer_id: selfId } }),
+    enabled: signedIn && Boolean(userId) && Boolean(selfId),
+  });
+
+  const groups: TeamGroup[] = Array.isArray(groupsQuery.data) ? groupsQuery.data : [];
+
+  useEffect(() => {
+    for (const g of groups) {
+      registerGroupMembers(groupRoomId(g.id), g.member_ids ?? []);
+    }
+  }, [groups, registerGroupMembers]);
+
+  useEffect(() => {
+    return subscribeGroupSync(() => {
+      void queryClient.invalidateQueries({ queryKey: ["team-groups", userId, selfId] });
+    });
+  }, [subscribeGroupSync, queryClient, userId, selfId]);
+
+  const activeGroup = useMemo(
+    () =>
+      selectedTarget.startsWith("grp:")
+        ? groups.find((g) => groupRoomId(g.id) === selectedTarget) ?? null
+        : null,
+    [selectedTarget, groups],
+  );
+
   const activePeer = useMemo(
-    () => (selectedTarget === "general" ? null : peers.find((p) => p.id === selectedTarget) ?? null),
+    () =>
+      selectedTarget === "general" || selectedTarget.startsWith("grp:")
+        ? null
+        : peers.find((p) => p.id === selectedTarget) ?? null,
     [selectedTarget, peers],
   );
 
-  const activeRoomId = useMemo(
-    () => (selectedTarget === "general" ? "general" : dmRoomId(selfId, selectedTarget)),
-    [selectedTarget, selfId],
-  );
+  const activeRoomId = useMemo(() => {
+    if (selectedTarget === "general" || selectedTarget.startsWith("grp:")) return selectedTarget;
+    return dmRoomId(selfId, selectedTarget);
+  }, [selectedTarget, selfId]);
 
   useEffect(() => {
     setActiveRoomId(activeRoomId);
@@ -171,8 +222,9 @@ function ChatPage() {
   }, [activeRoomId, setActiveRoomId]);
 
   const messagesQuery = useQuery({
-    queryKey: ["team-messages", userId, activeRoomId],
-    queryFn: () => getMessagesFn({ data: { room_id: activeRoomId, limit: 100 } }),
+    queryKey: ["team-messages", userId, activeRoomId, selfId],
+    queryFn: () =>
+      getMessagesFn({ data: { room_id: activeRoomId, viewer_id: selfId, limit: 100 } }),
     enabled: signedIn && Boolean(userId) && Boolean(activeRoomId),
   });
 
@@ -240,8 +292,10 @@ function ChatPage() {
       });
       setDraft("");
       setReplyingTo(null);
-      broadcastChatMessage(saved);
-      void queryClient.invalidateQueries({ queryKey: ["team-messages", userId, activeRoomId] });
+      broadcastChatMessage(saved, activeGroup?.member_ids);
+      void queryClient.invalidateQueries({
+        queryKey: ["team-messages", userId, activeRoomId, selfId],
+      });
     } catch (e) {
       setErr(e instanceof Error ? e.message : "सन्देश पठाउन सकिएन।");
     } finally {
@@ -269,8 +323,10 @@ function ChatPage() {
               metadata: { lat, lng },
             },
           });
-          broadcastChatMessage(saved);
-          void queryClient.invalidateQueries({ queryKey: ["team-messages", userId, activeRoomId] });
+          broadcastChatMessage(saved, activeGroup?.member_ids);
+          void queryClient.invalidateQueries({
+            queryKey: ["team-messages", userId, activeRoomId, selfId],
+          });
         } catch (e) {
           setErr(e instanceof Error ? e.message : "लोकेसन पठाउन सकिएन।");
         } finally {
@@ -285,29 +341,76 @@ function ChatPage() {
     );
   }
 
+  async function handleCreateGroup() {
+    const name = newGroupName.trim();
+    if (!name || newGroupMembers.length === 0 || creatingGroup) return;
+    setCreatingGroup(true);
+    setErr("");
+    try {
+      const created = await createGroupFn({
+        data: {
+          name,
+          member_ids: newGroupMembers,
+          created_by: selfId,
+        },
+      });
+      const rId = groupRoomId(created.id);
+      registerGroupMembers(rId, created.member_ids);
+      broadcastGroupSync();
+      await queryClient.invalidateQueries({ queryKey: ["team-groups", userId, selfId] });
+      setGroupModalOpen(false);
+      setNewGroupName("");
+      setNewGroupMembers([]);
+      setSelectedTarget(rId);
+      setMobileShowChat(true);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : "ग्रुप बनाउन सकिएन।");
+    } finally {
+      setCreatingGroup(false);
+    }
+  }
+
   const onlineCount = Object.keys(onlineUsers).length;
   const activeTypingUsers = Object.values(typingByRoom[activeRoomId] ?? {});
 
   return (
     <WorkspacePage title="टिम च्याट र कल (Team Chat & Call)">
       <div className="grid grid-cols-1 md:grid-cols-[300px_minmax(0,1fr)] gap-4 h-[calc(100vh-11rem)] min-h-[460px]">
-        {/* ── Left Panel: Group + Direct Contacts ── */}
+        {/* ── Left Panel: Groups + Direct Contacts ── */}
         <div
           className={`flex flex-col rounded-xl border bg-card shadow-2xs overflow-hidden ${
             mobileShowChat ? "hidden md:flex" : "flex"
           }`}
         >
-          <div className="flex items-center justify-between border-b bg-muted/40 px-4 py-3">
-            <div className="text-xs font-extrabold uppercase tracking-wider text-foreground">
-              सम्पर्क सूची (Team)
+          <div className="flex items-center justify-between border-b bg-muted/40 px-3.5 py-2.5 gap-2">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xs font-extrabold uppercase tracking-wider text-foreground truncate">
+                सम्पर्क (Team)
+              </span>
+              <Badge variant="outline" className="text-[10px] font-bold text-success border-success/30 shrink-0">
+                ● {onlineCount}
+              </Badge>
             </div>
-            <Badge variant="outline" className="text-[10px] font-bold text-success border-success/30">
-              ● {onlineCount} अनलाइन
-            </Badge>
+            {!readOnly && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 px-2 text-xs font-bold gap-1 shrink-0"
+                onClick={() => {
+                  setNewGroupName("");
+                  setNewGroupMembers([]);
+                  setGroupModalOpen(true);
+                }}
+              >
+                <Plus className="size-3.5" />
+                <span>ग्रुप</span>
+              </Button>
+            )}
           </div>
 
           <div className="flex-1 overflow-y-auto divide-y">
-            {/* Group Chat Room */}
+            {/* General Group Chat Room */}
             <button
               type="button"
               onClick={() => {
@@ -338,7 +441,65 @@ function ChatPage() {
               )}
             </button>
 
-            {/* Individual Peers */}
+            {/* Custom Groups */}
+            {groups.map((grp) => {
+              const rId = groupRoomId(grp.id);
+              const unread = unreadByRoom[rId] ?? 0;
+              const isSelected = selectedTarget === rId;
+              return (
+                <div
+                  key={grp.id}
+                  className={`flex items-center justify-between gap-2 px-3 py-2.5 transition-colors ${
+                    isSelected ? "bg-primary/10" : "hover:bg-accent/40"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedTarget(rId);
+                      setMobileShowChat(true);
+                    }}
+                    className="flex flex-1 items-center gap-2.5 text-left min-w-0"
+                  >
+                    <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-info/15 text-info font-black text-xs">
+                      {grp.name.slice(0, 1).toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-bold text-foreground">{grp.name}</div>
+                      <div className="truncate text-[11px] text-muted-foreground">
+                        ग्रुप · {grp.member_ids?.length ?? 0} सदस्य
+                      </div>
+                    </div>
+                  </button>
+                  <div className="flex items-center gap-1 shrink-0">
+                    {unread > 0 && (
+                      <Badge className="bg-primary text-primary-foreground text-[10px] px-1.5">
+                        {unread}
+                      </Badge>
+                    )}
+                    {(selfRole === "admin" || grp.created_by === selfId) && !readOnly && (
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        className="size-7 text-muted-foreground hover:text-destructive"
+                        title="ग्रुप हटाउनुहोस्"
+                        onClick={async () => {
+                          if (!window.confirm(`"${grp.name}" ग्रुप हटाउने हो?`)) return;
+                          await deleteGroupFn({ data: { id: grp.id } });
+                          if (selectedTarget === rId) setSelectedTarget("general");
+                          broadcastGroupSync();
+                        }}
+                      >
+                        <Trash2 className="size-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Individual Peers (Private 1-to-1 DMs) */}
             {peers.map((peer) => {
               const room = dmRoomId(selfId, peer.id);
               const unread = unreadByRoom[room] ?? 0;
@@ -442,7 +603,11 @@ function ChatPage() {
                 <div className="truncate text-sm font-extrabold text-foreground flex items-center gap-2">
                   <MessageSquare className="size-4 text-primary shrink-0" />
                   <span>
-                    {activePeer ? activePeer.name : "सबै टिम (Team Group Chat)"}
+                    {activePeer
+                      ? activePeer.name
+                      : activeGroup
+                        ? activeGroup.name
+                        : "सबै टिम (Team Group Chat)"}
                   </span>
                 </div>
                 <div className="text-[11px] text-muted-foreground">
@@ -456,6 +621,8 @@ function ChatPage() {
                         ? "🟢 अनलाइन (Online)"
                         : `अन्तिम सक्रिय: ${formatLastSeen(lastSeenUsers[activePeer.id], nowTick)}`
                     }`
+                  ) : activeGroup ? (
+                    `निजी ग्रुप · ${activeGroup.member_ids?.length ?? 0} सदस्य`
                   ) : (
                     `${onlineCount} सदस्य हाल अनलाइन`
                   )}
@@ -695,6 +862,105 @@ function ChatPage() {
           </form>
         </div>
       </div>
+
+      {/* Create Group Modal */}
+      {groupModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 sm:p-4 backdrop-blur-xs"
+          onClick={(e) => {
+            if (e.target === e.currentTarget && !creatingGroup) setGroupModalOpen(false);
+          }}
+        >
+          <div className="w-full max-w-md rounded-2xl border bg-card p-5 shadow-2xl">
+            <div className="flex items-center justify-between border-b pb-3">
+              <h2 className="text-base font-extrabold text-foreground flex items-center gap-2">
+                <Users className="size-4 text-primary" />
+                <span>नयाँ ग्रुप बनाउनुहोस् (Create Group)</span>
+              </h2>
+              <button
+                type="button"
+                disabled={creatingGroup}
+                onClick={() => setGroupModalOpen(false)}
+                className="rounded p-1 text-muted-foreground hover:bg-accent"
+              >
+                <X className="size-5" />
+              </button>
+            </div>
+
+            <div className="mt-4 space-y-4">
+              <div>
+                <label className="block text-xs font-bold text-foreground mb-1">
+                  ग्रुपको नाम (Group Name) *
+                </label>
+                <Input
+                  value={newGroupName}
+                  onChange={(e) => setNewGroupName(e.target.value)}
+                  placeholder="उदा: Drivers Group, Ward 1 Team..."
+                  maxLength={80}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-foreground mb-1.5">
+                  सदस्य छान्नुहोस् (Select Members) *
+                </label>
+                <div className="max-h-52 overflow-y-auto divide-y rounded-lg border bg-background">
+                  {peers.map((peer) => {
+                    const checked = newGroupMembers.includes(peer.id);
+                    return (
+                      <label
+                        key={peer.id}
+                        className={`flex cursor-pointer items-center justify-between gap-2 px-3 py-2 text-xs ${
+                          checked ? "bg-primary/10 font-bold" : "hover:bg-accent/50"
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() =>
+                              setNewGroupMembers((prev) =>
+                                prev.includes(peer.id)
+                                  ? prev.filter((x) => x !== peer.id)
+                                  : [...prev, peer.id],
+                              )
+                            }
+                            className="accent-primary"
+                          />
+                          <span className="truncate">{peer.name}</span>
+                        </span>
+                        <span className="text-[11px] text-muted-foreground shrink-0">
+                          {peer.designation}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 border-t pt-3">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={creatingGroup}
+                  onClick={() => setGroupModalOpen(false)}
+                >
+                  रद्द
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={creatingGroup || !newGroupName.trim() || newGroupMembers.length === 0}
+                  onClick={() => void handleCreateGroup()}
+                >
+                  {creatingGroup ? "बनाउँदैछ…" : "ग्रुप बनाउनुहोस्"}
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </WorkspacePage>
   );
 }
