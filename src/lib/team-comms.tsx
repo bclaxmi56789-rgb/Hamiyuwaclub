@@ -263,17 +263,35 @@ export function TeamCommsProvider({
     [cleanupCall, sendSignal, stopRingtone],
   );
 
-  // Connect to tenant Realtime channel for Presence, Chat Broadcast & Call Signaling
+  // Connect to tenant Realtime channel for Presence, Chat Broadcast & Call Signaling.
+  // Only depends on [active, userId] so profile metadata hydration (selfName/selfDesignation)
+  // never tears down and re-creates the channel mid-flight.
   useEffect(() => {
-    if (!active || !userId || !selfId) {
+    if (!active || !userId) {
       setOnlineUsers({});
       return;
     }
 
+    let cancelled = false;
     const channelName = `team-comms-${PROJECT_ID}-${userId}`;
-    const channel = supabase.channel(channelName, {
-      config: { presence: { key: selfId } },
-    });
+    let activeChannel: ReturnType<typeof supabase.channel> | null = null;
+
+    const init = async () => {
+      // Ensure any previous channel with the same topic is fully removed before attaching listeners
+      const existing = supabase.getChannels().find((c) => c.topic === `realtime:${channelName}`);
+      if (existing) {
+        try {
+          await supabase.removeChannel(existing);
+        } catch {
+          // ignore
+        }
+      }
+      if (cancelled) return;
+
+      const channel = supabase.channel(channelName, {
+        config: { presence: { key: selfRef.current.selfId } },
+      });
+      activeChannel = channel;
 
     const syncPresence = () => {
       const state = channel.presenceState<OnlineTeamMember>();
@@ -484,7 +502,7 @@ export function TeamCommsProvider({
         cleanupCall();
       })
       .subscribe((status) => {
-        if (status === "SUBSCRIBED") {
+        if (status === "SUBSCRIBED" && !cancelled) {
           void channel.track({
             id: selfRef.current.selfId,
             name: selfRef.current.selfName,
@@ -495,15 +513,35 @@ export function TeamCommsProvider({
         }
       });
 
-    channelRef.current = channel;
+      channelRef.current = channel;
+    };
+
+    void init();
 
     return () => {
+      cancelled = true;
       cleanupCall();
-      void channel.untrack();
-      void supabase.removeChannel(channel);
+      if (activeChannel) {
+        void activeChannel.untrack();
+        void supabase.removeChannel(activeChannel);
+      }
       channelRef.current = null;
     };
-  }, [active, userId, selfId, selfName, selfRole, selfDesignation, cleanupCall, sendSignal, startRingtone]);
+  }, [active, userId, cleanupCall, sendSignal, startRingtone]);
+
+  // Re-track presence metadata whenever selfId / selfName / selfDesignation updates
+  useEffect(() => {
+    if (!active || !channelRef.current) return;
+    if (channelRef.current.state === "joined") {
+      void channelRef.current.track({
+        id: selfId,
+        name: selfName,
+        role: selfRole,
+        designation: selfDesignation,
+        onlineAt: Date.now(),
+      });
+    }
+  }, [active, selfId, selfName, selfRole, selfDesignation]);
 
   const startCall = useCallback(
     async (peer: { id: string; name: string; designation?: string }, callType: CallType) => {
