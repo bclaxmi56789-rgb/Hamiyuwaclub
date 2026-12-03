@@ -40,6 +40,7 @@ interface SharedChannelEntry {
   status: TeamConnectionStatus;
   syncListeners: Set<() => void>;
   statusListeners: Set<(status: TeamConnectionStatus) => void>;
+  cleanupTimer: ReturnType<typeof setTimeout> | null;
 }
 
 const sharedChannels = new Map<string, SharedChannelEntry>();
@@ -48,6 +49,10 @@ const memberKeyRefCounts = new Map<string, number>();
 function getOrCreateSharedChannel(channelName: string, presenceKey?: string): SharedChannelEntry {
   const existing = sharedChannels.get(channelName);
   if (existing) {
+    if (existing.cleanupTimer) {
+      clearTimeout(existing.cleanupTimer);
+      existing.cleanupTimer = null;
+    }
     existing.refCount += 1;
     return existing;
   }
@@ -60,26 +65,31 @@ function getOrCreateSharedChannel(channelName: string, presenceKey?: string): Sh
   const entry: SharedChannelEntry = {
     channel,
     refCount: 1,
-    status: "connecting",
+    status: channel.state === "joined" ? "live" : "connecting",
     syncListeners: new Set(),
     statusListeners: new Set(),
+    cleanupTimer: null,
   };
   sharedChannels.set(channelName, entry);
 
-  channel
-    .on("presence", { event: "sync" }, () => {
-      entry.syncListeners.forEach((fn) => fn());
-    })
-    .subscribe((status) => {
-      if (status === "SUBSCRIBED") {
-        entry.status = "live";
-        entry.statusListeners.forEach((fn) => fn("live"));
+  // Guard against attaching presence callbacks if the underlying Supabase channel
+  // singleton is already in a joined/joining state (e.g. during fast HMR/remounts).
+  if (channel.state !== "joined" && channel.state !== "joining") {
+    channel
+      .on("presence", { event: "sync" }, () => {
         entry.syncListeners.forEach((fn) => fn());
-      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
-        entry.status = "offline";
-        entry.statusListeners.forEach((fn) => fn("offline"));
-      }
-    });
+      })
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          entry.status = "live";
+          entry.statusListeners.forEach((fn) => fn("live"));
+          entry.syncListeners.forEach((fn) => fn());
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT" || status === "CLOSED") {
+          entry.status = "offline";
+          entry.statusListeners.forEach((fn) => fn("offline"));
+        }
+      });
+  }
 
   return entry;
 }
@@ -89,8 +99,15 @@ function releaseSharedChannel(channelName: string) {
   if (!entry) return;
   entry.refCount -= 1;
   if (entry.refCount <= 0) {
-    sharedChannels.delete(channelName);
-    void supabase.removeChannel(entry.channel);
+    entry.refCount = 0;
+    if (entry.cleanupTimer) clearTimeout(entry.cleanupTimer);
+    entry.cleanupTimer = setTimeout(() => {
+      const cur = sharedChannels.get(channelName);
+      if (cur && cur.refCount <= 0) {
+        sharedChannels.delete(channelName);
+        void supabase.removeChannel(cur.channel);
+      }
+    }, 1500);
   }
 }
 

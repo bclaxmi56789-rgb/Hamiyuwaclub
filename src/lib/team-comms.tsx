@@ -277,21 +277,26 @@ export function TeamCommsProvider({
     let activeChannel: ReturnType<typeof supabase.channel> | null = null;
 
     const init = async () => {
-      // Ensure any previous channel with the same topic is fully removed before attaching listeners
-      const existing = supabase.getChannels().find((c) => c.topic === `realtime:${channelName}`);
-      if (existing) {
-        try {
-          await supabase.removeChannel(existing);
-        } catch {
-          // ignore
+      try {
+        // Ensure any previous channel with the same topic is fully removed before attaching listeners
+        const existing = supabase.getChannels().find((c) => c.topic === `realtime:${channelName}`);
+        if (existing) {
+          try {
+            await supabase.removeChannel(existing);
+          } catch {
+            // ignore
+          }
         }
-      }
-      if (cancelled) return;
+        if (cancelled) return;
 
-      const channel = supabase.channel(channelName, {
-        config: { presence: { key: selfRef.current.selfId } },
-      });
-      activeChannel = channel;
+        const channel = supabase.channel(channelName, {
+          config: { presence: { key: selfRef.current.selfId } },
+        });
+        if (channel.state === "joined" || channel.state === "joining") {
+          channelRef.current = channel;
+          return;
+        }
+        activeChannel = channel;
 
     const syncPresence = () => {
       const state = channel.presenceState<OnlineTeamMember>();
@@ -514,6 +519,9 @@ export function TeamCommsProvider({
       });
 
       channelRef.current = channel;
+      } catch (err) {
+        console.warn("TeamComms realtime init error:", err);
+      }
     };
 
     void init();
