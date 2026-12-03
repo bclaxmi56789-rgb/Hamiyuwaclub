@@ -141,6 +141,42 @@ export function TeamCommsProvider({
   const chatListenersRef = useRef<Set<(msg: TeamMessage) => void>>(new Set());
   const activeRoomRef = useRef<string | null>(null);
   const ringtoneTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+
+  const getAudioCtx = useCallback((): AudioContext | null => {
+    if (typeof window === "undefined") return null;
+    try {
+      if (!audioCtxRef.current || audioCtxRef.current.state === "closed") {
+        const Ctx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!Ctx) return null;
+        audioCtxRef.current = new Ctx();
+      }
+      return audioCtxRef.current;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  // Unlock AudioContext on first user interaction so background notifications play reliably
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const unlock = () => {
+      const ctx = getAudioCtx();
+      if (ctx && ctx.state === "suspended") {
+        void ctx.resume().catch(() => {});
+      }
+    };
+    window.addEventListener("pointerdown", unlock, { passive: true });
+    window.addEventListener("keydown", unlock, { passive: true });
+    window.addEventListener("touchstart", unlock, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+      window.removeEventListener("touchstart", unlock);
+    };
+  }, [getAudioCtx]);
 
   activeCallRef.current = activeCall;
   callStatusRef.current = callStatus;
@@ -155,27 +191,48 @@ export function TeamCommsProvider({
     }
   }, []);
 
+  const playTone = useCallback(
+    (notes: Array<{ freq: number; delay: number; dur: number }>, volume = 0.18) => {
+      const ctx = getAudioCtx();
+      if (!ctx) return;
+      const run = () => {
+        try {
+          const base = ctx.currentTime;
+          for (const n of notes) {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(n.freq, base + n.delay);
+            gain.gain.setValueAtTime(0.001, base + n.delay);
+            gain.gain.exponentialRampToValueAtTime(volume, base + n.delay + 0.015);
+            gain.gain.exponentialRampToValueAtTime(0.001, base + n.delay + n.dur);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(base + n.delay);
+            osc.stop(base + n.delay + n.dur + 0.02);
+          }
+        } catch {
+          // ignore
+        }
+      };
+      if (ctx.state === "suspended") {
+        void ctx.resume().then(run).catch(() => {});
+      } else {
+        run();
+      }
+    },
+    [getAudioCtx],
+  );
+
   const playRingBurst = useCallback(() => {
-    try {
-      const Ctx =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = new Ctx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(660, ctx.currentTime);
-      osc.frequency.setValueAtTime(880, ctx.currentTime + 0.16);
-      gain.gain.setValueAtTime(0.08, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.45);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      osc.stop(ctx.currentTime + 0.46);
-    } catch {
-      // AudioContext blocked until user gesture
-    }
-  }, []);
+    playTone(
+      [
+        { freq: 659.25, delay: 0, dur: 0.18 },
+        { freq: 880, delay: 0.18, dur: 0.28 },
+      ],
+      0.18,
+    );
+  }, [playTone]);
 
   const startRingtone = useCallback(() => {
     stopRingtone();
@@ -322,26 +379,16 @@ export function TeamCommsProvider({
       }
     };
 
-    const playMsgChime = () => {
-      try {
-        const Ctx =
-          window.AudioContext ||
-          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        const ctx = new Ctx();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "sine";
-        osc.frequency.setValueAtTime(784, ctx.currentTime);
-        osc.frequency.setValueAtTime(1046, ctx.currentTime + 0.08);
-        gain.gain.setValueAtTime(0.06, ctx.currentTime);
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.25);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start();
-        osc.stop(ctx.currentTime + 0.26);
-      } catch {
-        // ignore audio restriction
-      }
+    const playMsgChime = (soft = false) => {
+      playTone(
+        soft
+          ? [{ freq: 987.77, delay: 0, dur: 0.14 }]
+          : [
+              { freq: 880, delay: 0, dur: 0.14 },
+              { freq: 1174.66, delay: 0.11, dur: 0.22 },
+            ],
+        soft ? 0.08 : 0.18,
+      );
     };
 
     channel
@@ -373,12 +420,14 @@ export function TeamCommsProvider({
             status: isViewing ? "seen" : "delivered",
             byId: selfRef.current.selfId,
           });
-          if (!isViewing) {
+          if (isViewing) {
+            playMsgChime(true);
+          } else {
             setUnreadByRoom((prev) => ({
               ...prev,
               [msg.room_id]: (prev[msg.room_id] ?? 0) + 1,
             }));
-            playMsgChime();
+            playMsgChime(false);
             if (typeof window !== "undefined") {
               void import("sonner").then(({ toast }) => {
                 toast(`💬 ${msg.sender_name}`, {
