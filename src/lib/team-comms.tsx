@@ -10,7 +10,6 @@ import {
 } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import type { TeamMessage } from "@/lib/workspace.functions";
-import { toast } from "sonner";
 
 const PROJECT_ID = "tjawgszwbozvxqugdnva";
 
@@ -380,16 +379,20 @@ export function TeamCommsProvider({
               [msg.room_id]: (prev[msg.room_id] ?? 0) + 1,
             }));
             playMsgChime();
-            toast(`💬 ${msg.sender_name}`, {
-              description: msg.body.slice(0, 90),
-              duration: 5000,
-              action: {
-                label: "खोल्नुहोस्",
-                onClick: () => {
-                  window.location.href = "/chat";
-                },
-              },
-            });
+            if (typeof window !== "undefined") {
+              void import("sonner").then(({ toast }) => {
+                toast(`💬 ${msg.sender_name}`, {
+                  description: msg.body.slice(0, 90),
+                  duration: 5000,
+                  action: {
+                    label: "खोल्नुहोस्",
+                    onClick: () => {
+                      window.location.href = "/chat";
+                    },
+                  },
+                });
+              });
+            }
             if (
               typeof Notification !== "undefined" &&
               Notification.permission === "granted" &&

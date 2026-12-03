@@ -80,7 +80,20 @@ import { ScrollNavigationButtons } from "@/components/scroll-nav-buttons";
 import { useTeamLocationBroadcast, type TeamMemberRole } from "@/lib/team-location";
 import { TeamCommsProvider, useTeamComms } from "@/lib/team-comms";
 import { TeamCallOverlay } from "@/components/team-call-overlay";
-import { Toaster } from "@/components/ui/sonner";
+
+function ClientToaster() {
+  const [Comp, setComp] = useState<React.ComponentType<{ position?: "top-right"; richColors?: boolean }> | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void import("@/components/ui/sonner").then((m) => {
+      if (!cancelled) setComp(() => m.Toaster);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return Comp ? <Comp position="top-right" richColors /> : null;
+}
 export { SignInPanel };
 
 function ChatUnreadBadge({ collapsed }: { collapsed: boolean }) {
@@ -1389,7 +1402,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </div>
       <TeamCallOverlay />
-      <Toaster position="top-right" richColors />
+      <ClientToaster />
       </TeamCommsProvider>
     </AppContext.Provider>
   );
