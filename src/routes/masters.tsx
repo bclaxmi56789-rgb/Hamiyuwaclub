@@ -512,7 +512,7 @@ function Masters() {
     setOpenModal(true);
   };
 
-  const handleOpenEdit = (p: Person) => {
+  const handleOpenEdit = (p: Person, forceConvertToYes = false) => {
     let initialPlans: CustomerPlanSubscription[] = [];
     if (p.plans && Array.isArray(p.plans) && p.plans.length > 0) {
       initialPlans = p.plans.map((sp) => {
@@ -552,13 +552,16 @@ function Masters() {
         : [];
     }
 
+    const isPlaceholderName = (p.name || "").trim() === "घरमा नभेटिएको (Pending)";
+    const isPlaceholderTole = (p.tole || "").trim() === "अज्ञात";
+
     setForm({
       card: p.card,
-      name: p.name,
+      name: forceConvertToYes && isPlaceholderName ? "" : p.name,
       district: p.district || "",
       municipality: p.municipality || "",
       ward: p.ward,
-      tole: p.tole,
+      tole: forceConvertToYes && isPlaceholderTole ? "" : p.tole,
       phone: p.phone || "",
       email: p.email || "",
       pan: p.pan || "",
@@ -580,7 +583,7 @@ function Masters() {
       no_of_rental_rooms: p.no_of_rental_rooms ?? null,
       ghardhani_name: p.ghardhani_name || "",
       ghardhani_ref: p.ghardhani_ref || "",
-      home_available: p.home_available !== false,
+      home_available: forceConvertToYes ? true : p.home_available !== false,
     });
     setIsCreatingPlan(false);
     setNewPlanForm({
@@ -1179,6 +1182,17 @@ function Masters() {
                   {/* 6. Actions & Quick Tools */}
                   <td className="p-3.5 text-right">
                     <div className="inline-flex items-center gap-1">
+                      {p.home_available === false && (
+                        <Button
+                          size="sm"
+                          type="button"
+                          className="h-8 gap-1 bg-violet-600 px-2.5 text-xs font-bold text-white hover:bg-violet-700"
+                          title="मानिस भेटियो — पूर्ण फारम खोल्नुहोस् (Convert to Yes & Fill Details)"
+                          onClick={() => handleOpenEdit(p, true)}
+                        >
+                          <span>Convert to Yes</span>
+                        </Button>
+                      )}
                       {hasGps && (
                         <Button
                           size="sm"
