@@ -4128,6 +4128,7 @@ export interface VisitorLog {
   has_vehicle: boolean;
   vehicle_type: string;
   vehicle_number: string;
+  place?: string;
   visited_at: string;
   out_at?: string | null;
   recorded_by?: string;
@@ -4362,6 +4363,7 @@ export const recordVisitorEntry = createServerFn({ method: "POST" })
       has_vehicle: z.boolean().default(false),
       vehicle_type: z.string().trim().max(60).optional().default(""),
       vehicle_number: z.string().trim().max(60).optional().default(""),
+      place: z.string().trim().min(1).max(80).optional().default("Office"),
       recorded_by: z.string().trim().max(100).optional().default(""),
     }),
   )
@@ -4376,22 +4378,28 @@ export const recordVisitorEntry = createServerFn({ method: "POST" })
     }
 
     const nowIso = new Date().toISOString();
-    const res = await context.supabase
+    const baseRow = {
+      owner_id: context.userId,
+      date_bs: data.date_bs,
+      visitor_name: data.visitor_name.trim(),
+      purpose: data.purpose.trim(),
+      num_people: data.num_people,
+      has_vehicle: data.has_vehicle,
+      vehicle_type: data.has_vehicle ? data.vehicle_type.trim() : "",
+      vehicle_number: data.has_vehicle ? data.vehicle_number.trim() : "",
+      visited_at: nowIso,
+      recorded_by: data.recorded_by || "",
+    };
+
+    let res = await context.supabase
       .from("visitor_logs")
-      .insert({
-        owner_id: context.userId,
-        date_bs: data.date_bs,
-        visitor_name: data.visitor_name.trim(),
-        purpose: data.purpose.trim(),
-        num_people: data.num_people,
-        has_vehicle: data.has_vehicle,
-        vehicle_type: data.has_vehicle ? data.vehicle_type.trim() : "",
-        vehicle_number: data.has_vehicle ? data.vehicle_number.trim() : "",
-        visited_at: nowIso,
-        recorded_by: data.recorded_by || "",
-      })
+      .insert({ ...baseRow, place: data.place || "Office" })
       .select("*")
       .single();
+
+    if (res.error && /column|schema cache/i.test(res.error.message || "")) {
+      res = await context.supabase.from("visitor_logs").insert(baseRow).select("*").single();
+    }
 
     if (res.error) {
       throw new Error(res.error.message || "Could not record visitor entry.");
@@ -4410,6 +4418,7 @@ export const recordPublicVisitorEntry = createServerFn({ method: "POST" })
       has_vehicle: z.boolean().default(false),
       vehicle_type: z.string().trim().max(60).optional().default(""),
       vehicle_number: z.string().trim().max(60).optional().default(""),
+      place: z.string().trim().min(1).max(80).optional().default("Office"),
     }),
   )
   .handler(async ({ data }) => {
@@ -4423,7 +4432,7 @@ export const recordPublicVisitorEntry = createServerFn({ method: "POST" })
     }
 
     const nowIso = new Date().toISOString();
-    const rowPayload = {
+    const baseRow = {
       owner_id: data.owner_id,
       date_bs: data.date_bs,
       visitor_name: data.visitor_name.trim(),
@@ -4435,17 +4444,25 @@ export const recordPublicVisitorEntry = createServerFn({ method: "POST" })
       visited_at: nowIso,
       recorded_by: "Gate QR (Visitor)",
     };
+    const rowPayload = {
+      ...baseRow,
+      place: data.place || "Office",
+    };
 
     const hasServiceRole = Boolean(process.env["SUPABASE_SERVICE_ROLE_KEY"]);
     if (hasServiceRole) {
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-      const res = await supabaseAdmin.from("visitor_logs").insert(rowPayload);
+      let res = await supabaseAdmin.from("visitor_logs").insert(rowPayload);
+      if (res.error && /column|schema cache/i.test(res.error.message || "")) {
+        res = await supabaseAdmin.from("visitor_logs").insert(baseRow);
+      }
       if (res.error) {
         throw new Error(res.error.message || "आगन्तुक दर्ता सुरक्षित हुन सकेन।");
       }
       return {
         visitor_name: rowPayload.visitor_name,
         date_bs: rowPayload.date_bs,
+        place: rowPayload.place,
         visited_at: nowIso,
       };
     }
@@ -4464,13 +4481,17 @@ export const recordPublicVisitorEntry = createServerFn({ method: "POST" })
     const anonClient = createClient(supabaseUrl, supabaseKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
-    const res = await anonClient.from("visitor_logs").insert(rowPayload);
+    let res = await anonClient.from("visitor_logs").insert(rowPayload);
+    if (res.error && /column|schema cache/i.test(res.error.message || "")) {
+      res = await anonClient.from("visitor_logs").insert(baseRow);
+    }
     if (res.error) {
       throw new Error(res.error.message || "आगन्तुक दर्ता सुरक्षित हुन सकेन।");
     }
     return {
       visitor_name: rowPayload.visitor_name,
       date_bs: rowPayload.date_bs,
+      place: rowPayload.place,
       visited_at: nowIso,
     };
   });

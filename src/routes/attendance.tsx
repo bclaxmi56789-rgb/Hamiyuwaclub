@@ -1981,12 +1981,15 @@ function VisitorsSection({
     has_vehicle: boolean;
     vehicle_type: string;
     vehicle_number: string;
+    place: string;
     recorded_by: string;
   }) => Promise<void>;
   onMarkOut: (id: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }) {
   const [visitorName, setVisitorName] = useState("");
+  const [place, setPlace] = useState("Office");
+  const [customPlace, setCustomPlace] = useState("");
   const [purpose, setPurpose] = useState("");
   const [numPeople, setNumPeople] = useState("1");
   const [hasVehicle, setHasVehicle] = useState(false);
@@ -2004,6 +2007,7 @@ function VisitorsSection({
       (v) =>
         v.visitor_name.toLowerCase().includes(q) ||
         v.purpose.toLowerCase().includes(q) ||
+        (v.place || "").toLowerCase().includes(q) ||
         (v.vehicle_number || "").toLowerCase().includes(q) ||
         (v.vehicle_type || "").toLowerCase().includes(q),
     );
@@ -2033,6 +2037,12 @@ function VisitorsSection({
       }
     }
 
+    const activePlace = (place === "__custom__" ? customPlace.trim() : place) || "Office";
+    if (place === "__custom__" && !customPlace.trim()) {
+      setError("स्थानको नाम (Place) लेख्नुहोस्।");
+      return;
+    }
+
     setSaving(true);
     try {
       await onSave({
@@ -2043,10 +2053,13 @@ function VisitorsSection({
         has_vehicle: hasVehicle,
         vehicle_type: hasVehicle ? vehicleType.trim() : "",
         vehicle_number: hasVehicle ? vehicleNumber.trim() : "",
+        place: activePlace,
         recorded_by: recordedBy,
       });
       setSuccessMsg(`${visitorName.trim()}को आगन्तुक दर्ता सुरक्षित भयो ✓`);
       setVisitorName("");
+      setPlace("Office");
+      setCustomPlace("");
       setPurpose("");
       setNumPeople("1");
       setHasVehicle(false);
@@ -2128,6 +2141,46 @@ function VisitorsSection({
               </Button>
             </div>
           </div>
+        </div>
+
+        <div>
+          <label className="flex items-center gap-1.5 text-xs font-bold mb-1.5">
+            <MapPin className="size-3.5 text-primary" />
+            भेट्ने स्थान (Place) *
+          </label>
+          <div className="flex flex-wrap gap-2">
+            {ATTENDANCE_PLACES.map((p) => (
+              <Button
+                key={p.value}
+                type="button"
+                size="sm"
+                variant={place === p.value ? "default" : "outline"}
+                onClick={() => setPlace(p.value)}
+                className="font-bold"
+              >
+                {p.label}
+              </Button>
+            ))}
+            <Button
+              type="button"
+              size="sm"
+              variant={place === "__custom__" ? "default" : "outline"}
+              onClick={() => setPlace("__custom__")}
+              className="font-bold"
+            >
+              अन्य (Other)
+            </Button>
+          </div>
+          {place === "__custom__" && (
+            <Input
+              className="mt-2 max-w-xs"
+              value={customPlace}
+              onChange={(e) => setCustomPlace(e.target.value)}
+              placeholder="स्थानको नाम लेख्नुहोस्..."
+              disabled={readOnly || saving}
+              maxLength={80}
+            />
+          )}
         </div>
 
         <div>
@@ -2238,6 +2291,7 @@ function VisitorsSection({
               <tr>
                 <th className="px-4 py-3">समय (IN / OUT)</th>
                 <th className="px-3 py-3">नाम (Visitor)</th>
+                <th className="px-3 py-3">स्थान (Place)</th>
                 <th className="px-3 py-3">उद्देश्य (Purpose)</th>
                 <th className="px-3 py-3">संख्या</th>
                 <th className="px-3 py-3">सवारी विवरण (Vehicle)</th>
@@ -2247,7 +2301,7 @@ function VisitorsSection({
             <tbody className="divide-y">
               {filteredVisitors.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-sm text-muted-foreground">
+                  <td colSpan={7} className="py-10 text-center text-sm text-muted-foreground">
                     यस मिति ({np(selectedDate)}) मा कुनै आगन्तुक दर्ता छैन।
                   </td>
                 </tr>
@@ -2261,6 +2315,7 @@ function VisitorsSection({
                       )}
                     </td>
                     <td className="px-3 py-3 font-bold text-foreground">{v.visitor_name}</td>
+                    <td className="px-3 py-3 text-xs font-semibold">{v.place || "Office"}</td>
                     <td className="px-3 py-3 text-xs">{v.purpose}</td>
                     <td className="px-3 py-3 font-mono text-xs font-bold">{np(v.num_people)} जना</td>
                     <td className="px-3 py-3 text-xs">

@@ -21,11 +21,15 @@ CREATE TABLE IF NOT EXISTS public.visitor_logs (
   has_vehicle boolean NOT NULL DEFAULT false,
   vehicle_type text DEFAULT '',
   vehicle_number text DEFAULT '',
+  place text NOT NULL DEFAULT 'Office',
   visited_at timestamptz NOT NULL DEFAULT now(),
   out_at timestamptz,
   recorded_by text DEFAULT '',
   created_at timestamptz DEFAULT now()
 );
+
+ALTER TABLE public.visitor_logs
+  ADD COLUMN IF NOT EXISTS place text NOT NULL DEFAULT 'Office';
 
 CREATE INDEX IF NOT EXISTS idx_visitor_logs_owner_date
   ON public.visitor_logs(owner_id, date_bs, visited_at DESC);

@@ -12,6 +12,7 @@ import {
   Car,
   CheckCircle2,
   Clock,
+  MapPin,
   QrCode,
   UserCheck,
   UserPlus,
@@ -40,6 +41,12 @@ export const Route = createFileRoute("/visitor-gate")({
   component: VisitorGatePage,
 });
 
+const VISITOR_PLACES = [
+  { value: "Office", label: "Office (कार्यालय)" },
+  { value: "Club", label: "Club (क्लब)" },
+  { value: "Farm", label: "Farm (फार्म)" },
+] as const;
+
 const VISITOR_PURPOSES = [
   "भेटघाट (Meeting)",
   "सोधपुछ (Inquiry)",
@@ -67,6 +74,8 @@ function VisitorGatePage() {
 
   const [nowTime, setNowTime] = useState<Date>(() => new Date());
   const [visitorName, setVisitorName] = useState("");
+  const [place, setPlace] = useState("Office");
+  const [customPlace, setCustomPlace] = useState("");
   const [purpose, setPurpose] = useState("");
   const [numPeople, setNumPeople] = useState("1");
   const [hasVehicle, setHasVehicle] = useState(false);
@@ -78,6 +87,7 @@ function VisitorGatePage() {
     visitor_name: string;
     date_bs: string;
     visited_at: string;
+    place: string;
     purpose: string;
     num_people: number;
     has_vehicle: boolean;
@@ -117,6 +127,12 @@ function VisitorGatePage() {
       }
     }
 
+    const activePlace = (place === "__custom__" ? customPlace.trim() : place) || "Office";
+    if (place === "__custom__" && !customPlace.trim()) {
+      setError("कृपया स्थान (Place) लेख्नुहोस्।");
+      return;
+    }
+
     setSaving(true);
     try {
       const saved = await recordPublicVisitorFn({
@@ -129,12 +145,14 @@ function VisitorGatePage() {
           has_vehicle: hasVehicle,
           vehicle_type: hasVehicle ? vehicleType.trim() : "",
           vehicle_number: hasVehicle ? vehicleNumber.trim() : "",
+          place: activePlace,
         },
       });
       setSubmitted({
         visitor_name: saved.visitor_name,
         date_bs: saved.date_bs,
         visited_at: saved.visited_at,
+        place: saved.place || activePlace,
         purpose: purpose.trim(),
         num_people: count,
         has_vehicle: hasVehicle,
@@ -234,6 +252,10 @@ function VisitorGatePage() {
                 </span>
               </div>
               <div className="flex justify-between">
+                <span className="text-muted-foreground">स्थान (Place):</span>
+                <span className="font-bold">{submitted.place}</span>
+              </div>
+              <div className="flex justify-between">
                 <span className="text-muted-foreground">उद्देश्य (Purpose):</span>
                 <span className="font-semibold">{submitted.purpose}</span>
               </div>
@@ -258,6 +280,8 @@ function VisitorGatePage() {
               onClick={() => {
                 setSubmitted(null);
                 setVisitorName("");
+                setPlace("Office");
+                setCustomPlace("");
                 setPurpose("");
                 setNumPeople("1");
                 setHasVehicle(false);
@@ -281,6 +305,46 @@ function VisitorGatePage() {
                 disabled={saving}
                 autoFocus
               />
+            </div>
+
+            <div>
+              <label className="flex items-center gap-1.5 text-xs font-bold mb-1.5">
+                <MapPin className="size-3.5 text-primary" />
+                भेट्ने स्थान (Place) *
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {VISITOR_PLACES.map((p) => (
+                  <Button
+                    key={p.value}
+                    type="button"
+                    size="sm"
+                    variant={place === p.value ? "default" : "outline"}
+                    onClick={() => setPlace(p.value)}
+                    className="h-8 text-xs font-bold"
+                  >
+                    {p.label}
+                  </Button>
+                ))}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={place === "__custom__" ? "default" : "outline"}
+                  onClick={() => setPlace("__custom__")}
+                  className="h-8 text-xs font-bold"
+                >
+                  अन्य (Other)
+                </Button>
+              </div>
+              {place === "__custom__" && (
+                <Input
+                  className="mt-2"
+                  value={customPlace}
+                  onChange={(e) => setCustomPlace(e.target.value)}
+                  placeholder="स्थानको नाम लेख्नुहोस्..."
+                  disabled={saving}
+                  maxLength={80}
+                />
+              )}
             </div>
 
             <div>
