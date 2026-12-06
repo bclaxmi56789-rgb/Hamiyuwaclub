@@ -220,7 +220,16 @@ export const saveCustomer = createServerFn({ method: "POST" })
     };
     const rpcRes = await context.supabase.rpc("save_customer_master", { p: normalizedPayload });
     if (!rpcRes.error) {
-      return { ...(rpcRes.data as unknown as Person), home_available: isHomeAvailable };
+      const savedRow = rpcRes.data as unknown as Person | null;
+      if (savedRow?.card) {
+        await context.supabase
+          .from("customer_master")
+          .update({ home_available: isHomeAvailable })
+          .eq("owner_id", context.userId)
+          .eq("ward", savedRow.ward || data.ward)
+          .eq("card", savedRow.card);
+      }
+      return { ...(savedRow as Person), home_available: isHomeAvailable };
     }
     let card = data.card.trim();
     if (!card) {

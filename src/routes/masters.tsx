@@ -903,7 +903,11 @@ function Masters() {
             setAvailabilityFilter("available");
             setPage(1);
           }}
-          className="font-bold"
+          className={`font-bold ${
+            availabilityFilter === "available"
+              ? "bg-emerald-600 text-white hover:bg-emerald-700"
+              : "border-emerald-500/40 text-emerald-700 dark:text-emerald-300"
+          }`}
         >
           उपलब्ध ग्राहक ({availableCount})
         </Button>
@@ -918,7 +922,7 @@ function Masters() {
           className={`font-bold ${
             availabilityFilter === "not_available"
               ? "bg-violet-600 text-white hover:bg-violet-700"
-              : "border-violet-400/50 text-violet-700 dark:text-violet-300"
+              : "border-violet-500/50 bg-violet-50 text-violet-700 hover:bg-violet-100 dark:bg-violet-950/30 dark:text-violet-300"
           }`}
         >
           घरमा नभेटिएका / अपूर्ण ({notAvailableCount})
