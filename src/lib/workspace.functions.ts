@@ -4107,6 +4107,30 @@ export interface AttendanceLog {
   remarks: string;
   scanned_at: string;
   recorded_by?: string;
+  out_type?: "field" | "real_out" | "";
+  field_visit_done?: boolean;
+  field_done_at?: string | null;
+  field_role?: "driver" | "collector" | "";
+  vehicle_number?: string;
+  distance_km?: number | null;
+  tole_visited?: string;
+  last_theli_no?: string;
+  scan_source?: string;
+}
+
+export interface VisitorLog {
+  id: string;
+  owner_id?: string;
+  date_bs: string;
+  visitor_name: string;
+  purpose: string;
+  num_people: number;
+  has_vehicle: boolean;
+  vehicle_type: string;
+  vehicle_number: string;
+  visited_at: string;
+  out_at?: string | null;
+  recorded_by?: string;
 }
 
 export const getAttendanceLogs = createServerFn({ method: "GET" })
@@ -4115,6 +4139,7 @@ export const getAttendanceLogs = createServerFn({ method: "GET" })
     z
       .object({
         date_bs: z.string().trim().max(20).optional(),
+        person_id: z.string().trim().max(100).optional(),
       })
       .optional(),
   )
@@ -4128,6 +4153,9 @@ export const getAttendanceLogs = createServerFn({ method: "GET" })
 
     if (data?.date_bs) {
       q = q.eq("date_bs", data.date_bs);
+    }
+    if (data?.person_id) {
+      q = q.eq("person_id", data.person_id);
     }
 
     const res = await q;
@@ -4150,6 +4178,9 @@ export const recordAttendanceScan = createServerFn({ method: "POST" })
       place: z.string().trim().min(1).max(80),
       remarks: z.string().trim().max(250).optional().default(""),
       recorded_by: z.string().trim().max(100).optional().default(""),
+      action: z.enum(["in", "out"]).optional(),
+      out_type: z.enum(["field", "real_out", ""]).optional().default(""),
+      scan_source: z.string().trim().max(40).optional().default("kiosk"),
     }),
   )
   .handler(async ({ data, context }) => {
@@ -4168,32 +4199,112 @@ export const recordAttendanceScan = createServerFn({ method: "POST" })
     }
 
     const lastAction = (latestRes.data?.[0] as { action?: string } | undefined)?.action;
-    const nextAction: "in" | "out" = lastAction === "in" ? "out" : "in";
+    const nextAction: "in" | "out" = data.action ?? (lastAction === "in" ? "out" : "in");
     const nowIso = new Date().toISOString();
 
-    const insRes = await context.supabase
+    const basePayload = {
+      owner_id: context.userId,
+      date_bs: data.date_bs,
+      person_type: data.person_type,
+      person_id: data.person_id,
+      person_name: data.person_name,
+      designation: data.designation || "",
+      action: nextAction,
+      place: data.place,
+      remarks: data.remarks || "",
+      scanned_at: nowIso,
+      recorded_by: data.recorded_by || "",
+    };
+
+    const extendedPayload = {
+      ...basePayload,
+      out_type: nextAction === "out" ? data.out_type || "real_out" : "",
+      field_visit_done: false,
+      scan_source: data.scan_source || "kiosk",
+    };
+
+    let insRes = await context.supabase
       .from("attendance_logs")
-      .insert({
-        owner_id: context.userId,
-        date_bs: data.date_bs,
-        person_type: data.person_type,
-        person_id: data.person_id,
-        person_name: data.person_name,
-        designation: data.designation || "",
-        action: nextAction,
-        place: data.place,
-        remarks: data.remarks || "",
-        scanned_at: nowIso,
-        recorded_by: data.recorded_by || "",
-      })
+      .insert(extendedPayload)
       .select("*")
       .single();
+
+    // Graceful fallback if 0051 migration hasn't been applied yet and no field out_type is needed
+    if (
+      insRes.error &&
+      /column|schema cache/i.test(insRes.error.message || "") &&
+      data.out_type !== "field"
+    ) {
+      insRes = await context.supabase
+        .from("attendance_logs")
+        .insert(basePayload)
+        .select("*")
+        .single();
+    }
 
     if (insRes.error) {
       throw new Error(insRes.error.message || "Could not record attendance scan.");
     }
 
     return insRes.data as AttendanceLog;
+  });
+
+export const completeFieldVisit = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    z.object({
+      log_id: z.string().trim().min(1),
+      field_role: z.enum(["driver", "collector"]),
+      vehicle_number: z.string().trim().max(60).optional().default(""),
+      distance_km: z.number().nonnegative().optional(),
+      tole_visited: z.string().trim().max(120).optional().default(""),
+      last_theli_no: z.string().trim().max(60).optional().default(""),
+      remarks: z.string().trim().max(250).optional().default(""),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    if (data.field_role === "driver") {
+      if (!data.vehicle_number.trim()) {
+        throw new Error("सवारी नं. (Vehicle Number) अनिवार्य छ।");
+      }
+      if (data.distance_km === undefined || Number.isNaN(data.distance_km)) {
+        throw new Error("दूरी (Distance in km) अनिवार्य छ।");
+      }
+    } else {
+      if (!data.tole_visited.trim()) {
+        throw new Error("टोल भ्रमण (Tole Visit) अनिवार्य छ।");
+      }
+      if (!data.last_theli_no.trim()) {
+        throw new Error("अन्तिम थेली नं. (Last Theli Number) अनिवार्य छ।");
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const updatePayload: Record<string, unknown> = {
+      field_visit_done: true,
+      field_done_at: nowIso,
+      field_role: data.field_role,
+      vehicle_number: data.field_role === "driver" ? data.vehicle_number.trim() : "",
+      distance_km: data.field_role === "driver" ? data.distance_km ?? 0 : null,
+      tole_visited: data.field_role === "collector" ? data.tole_visited.trim() : "",
+      last_theli_no: data.field_role === "collector" ? data.last_theli_no.trim() : "",
+    };
+    if (data.remarks.trim()) {
+      updatePayload.remarks = data.remarks.trim();
+    }
+
+    const updRes = await context.supabase
+      .from("attendance_logs")
+      .update(updatePayload)
+      .eq("id", data.log_id)
+      .eq("owner_id", context.userId)
+      .select("*")
+      .single();
+
+    if (updRes.error) {
+      throw new Error(updRes.error.message || "Could not complete field visit.");
+    }
+    return updRes.data as AttendanceLog;
   });
 
 export const deleteAttendanceLog = createServerFn({ method: "POST" })
@@ -4207,6 +4318,116 @@ export const deleteAttendanceLog = createServerFn({ method: "POST" })
       .eq("owner_id", context.userId);
     if (res.error) {
       throw new Error(res.error.message || "Could not delete attendance log.");
+    }
+    return { ok: true };
+  });
+
+export const getVisitorLogs = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    z
+      .object({
+        date_bs: z.string().trim().max(20).optional(),
+      })
+      .optional(),
+  )
+  .handler(async ({ data, context }) => {
+    let q = context.supabase
+      .from("visitor_logs")
+      .select("*")
+      .eq("owner_id", context.userId)
+      .order("visited_at", { ascending: false })
+      .limit(500);
+
+    if (data?.date_bs) {
+      q = q.eq("date_bs", data.date_bs);
+    }
+
+    const res = await q;
+    if (res.error) {
+      if (isMissingTable(res.error)) return [] as VisitorLog[];
+      throw new Error(res.error.message || "Could not load visitor logs.");
+    }
+    return (res.data ?? []) as VisitorLog[];
+  });
+
+export const recordVisitorEntry = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    z.object({
+      date_bs: z.string().trim().min(1).max(20),
+      visitor_name: z.string().trim().min(1).max(120),
+      purpose: z.string().trim().min(1).max(250),
+      num_people: z.number().int().min(1).max(500).default(1),
+      has_vehicle: z.boolean().default(false),
+      vehicle_type: z.string().trim().max(60).optional().default(""),
+      vehicle_number: z.string().trim().max(60).optional().default(""),
+      recorded_by: z.string().trim().max(100).optional().default(""),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    if (data.has_vehicle) {
+      if (!data.vehicle_type.trim()) {
+        throw new Error("सवारीको प्रकार (Vehicle Type) अनिवार्य छ।");
+      }
+      if (!data.vehicle_number.trim()) {
+        throw new Error("सवारी नं. (Vehicle Number) अनिवार्य छ।");
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const res = await context.supabase
+      .from("visitor_logs")
+      .insert({
+        owner_id: context.userId,
+        date_bs: data.date_bs,
+        visitor_name: data.visitor_name.trim(),
+        purpose: data.purpose.trim(),
+        num_people: data.num_people,
+        has_vehicle: data.has_vehicle,
+        vehicle_type: data.has_vehicle ? data.vehicle_type.trim() : "",
+        vehicle_number: data.has_vehicle ? data.vehicle_number.trim() : "",
+        visited_at: nowIso,
+        recorded_by: data.recorded_by || "",
+      })
+      .select("*")
+      .single();
+
+    if (res.error) {
+      throw new Error(res.error.message || "Could not record visitor entry.");
+    }
+    return res.data as VisitorLog;
+  });
+
+export const markVisitorOut = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(z.object({ id: z.string().trim().min(1) }))
+  .handler(async ({ data, context }) => {
+    const res = await context.supabase
+      .from("visitor_logs")
+      .update({ out_at: new Date().toISOString() })
+      .eq("id", data.id)
+      .eq("owner_id", context.userId)
+      .select("*")
+      .single();
+
+    if (res.error) {
+      throw new Error(res.error.message || "Could not mark visitor out.");
+    }
+    return res.data as VisitorLog;
+  });
+
+export const deleteVisitorLog = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(z.object({ id: z.string().trim().min(1) }))
+  .handler(async ({ data, context }) => {
+    const res = await context.supabase
+      .from("visitor_logs")
+      .delete()
+      .eq("id", data.id)
+      .eq("owner_id", context.userId);
+    if (res.error) {
+      throw new Error(res.error.message || "Could not delete visitor log.");
     }
     return { ok: true };
   });

@@ -67,6 +67,19 @@ describe("Employee Page Permissions (Access Control)", () => {
     expect(canEditPage(samplePermissions, "emp-2", "/settings")).toBe(false);
   });
 
+  it("defaults /attendance to full_access for individual employees unless explicitly restricted", () => {
+    expect(getPageAccessLevel(samplePermissions, "emp-1", "/attendance")).toBe("full_access");
+    expect(canViewPage(samplePermissions, "emp-1", "/attendance")).toBe(true);
+    expect(canEditPage(samplePermissions, "emp-1", "/attendance")).toBe(true);
+
+    const restricted: EmployeePermission[] = [
+      ...samplePermissions,
+      { employee_id: "emp-1", page_path: "/attendance", access_level: "no_access" },
+    ];
+    expect(getPageAccessLevel(restricted, "emp-1", "/attendance")).toBe("no_access");
+    expect(canViewPage(restricted, "emp-1", "/attendance")).toBe(false);
+  });
+
   it("has a comprehensive list of app nav pages with Nepali labels", () => {
     expect(APP_NAV_PAGES.length).toBeGreaterThanOrEqual(15);
     const masters = APP_NAV_PAGES.find((p) => p.path === "/masters");
