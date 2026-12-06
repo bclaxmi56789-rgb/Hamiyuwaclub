@@ -34,6 +34,7 @@ ALTER TABLE public.visitor_logs ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "visitor_logs_owner_select" ON public.visitor_logs;
 DROP POLICY IF EXISTS "visitor_logs_owner_all" ON public.visitor_logs;
+DROP POLICY IF EXISTS "visitor_logs_public_insert" ON public.visitor_logs;
 
 CREATE POLICY "visitor_logs_owner_select" ON public.visitor_logs
   FOR SELECT TO authenticated
@@ -43,5 +44,9 @@ CREATE POLICY "visitor_logs_owner_all" ON public.visitor_logs
   FOR ALL TO authenticated
   USING (owner_id = auth.uid())
   WITH CHECK (owner_id = auth.uid());
+
+CREATE POLICY "visitor_logs_public_insert" ON public.visitor_logs
+  FOR INSERT TO anon
+  WITH CHECK (owner_id IS NOT NULL);
 
 NOTIFY pgrst, 'reload schema';

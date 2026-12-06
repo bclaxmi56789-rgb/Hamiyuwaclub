@@ -4422,29 +4422,57 @@ export const recordPublicVisitorEntry = createServerFn({ method: "POST" })
       }
     }
 
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const nowIso = new Date().toISOString();
-    const res = await supabaseAdmin
-      .from("visitor_logs")
-      .insert({
-        owner_id: data.owner_id,
-        date_bs: data.date_bs,
-        visitor_name: data.visitor_name.trim(),
-        purpose: data.purpose.trim(),
-        num_people: data.num_people,
-        has_vehicle: data.has_vehicle,
-        vehicle_type: data.has_vehicle ? data.vehicle_type.trim() : "",
-        vehicle_number: data.has_vehicle ? data.vehicle_number.trim() : "",
-        visited_at: nowIso,
-        recorded_by: "Gate QR (Visitor)",
-      })
-      .select("id, visitor_name, date_bs, visited_at")
-      .single();
+    const rowPayload = {
+      owner_id: data.owner_id,
+      date_bs: data.date_bs,
+      visitor_name: data.visitor_name.trim(),
+      purpose: data.purpose.trim(),
+      num_people: data.num_people,
+      has_vehicle: data.has_vehicle,
+      vehicle_type: data.has_vehicle ? data.vehicle_type.trim() : "",
+      vehicle_number: data.has_vehicle ? data.vehicle_number.trim() : "",
+      visited_at: nowIso,
+      recorded_by: "Gate QR (Visitor)",
+    };
 
+    const hasServiceRole = Boolean(process.env["SUPABASE_SERVICE_ROLE_KEY"]);
+    if (hasServiceRole) {
+      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const res = await supabaseAdmin.from("visitor_logs").insert(rowPayload);
+      if (res.error) {
+        throw new Error(res.error.message || "आगन्तुक दर्ता सुरक्षित हुन सकेन।");
+      }
+      return {
+        visitor_name: rowPayload.visitor_name,
+        date_bs: rowPayload.date_bs,
+        visited_at: nowIso,
+      };
+    }
+
+    const supabaseUrl = process.env["SUPABASE_URL"] || process.env["VITE_SUPABASE_URL"];
+    const supabaseKey =
+      process.env["SUPABASE_PUBLISHABLE_KEY"] ||
+      process.env["VITE_SUPABASE_PUBLISHABLE_KEY"] ||
+      process.env["SUPABASE_ANON_KEY"];
+
+    if (!supabaseUrl || !supabaseKey) {
+      throw new Error("Supabase configuration missing on server.");
+    }
+
+    const { createClient } = await import("@supabase/supabase-js");
+    const anonClient = createClient(supabaseUrl, supabaseKey, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const res = await anonClient.from("visitor_logs").insert(rowPayload);
     if (res.error) {
       throw new Error(res.error.message || "आगन्तुक दर्ता सुरक्षित हुन सकेन।");
     }
-    return res.data as { id: string; visitor_name: string; date_bs: string; visited_at: string };
+    return {
+      visitor_name: rowPayload.visitor_name,
+      date_bs: rowPayload.date_bs,
+      visited_at: nowIso,
+    };
   });
 
 export const markVisitorOut = createServerFn({ method: "POST" })
