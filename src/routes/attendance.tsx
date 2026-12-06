@@ -487,6 +487,7 @@ function AttendancePage() {
     opts: {
       action: "in" | "out";
       out_type?: "field" | "real_out" | "";
+      place?: string;
       scan_source?: "gate_qr" | "card_qr" | "kiosk" | "individual";
     },
   ) {
@@ -508,7 +509,7 @@ function AttendancePage() {
           person_id: person.person_id,
           person_name: person.person_name,
           designation: person.designation,
-          place: activePlace,
+          place: opts.place || activePlace,
           remarks: remarks.trim(),
           recorded_by: recordedBy,
           action: opts.action,
@@ -1458,18 +1459,20 @@ function AttendancePage() {
         place={activePlace}
         busy={busy}
         onClose={() => setPendingGatePerson(null)}
-        onConfirmIn={() => {
+        onConfirmIn={(chosenPlace) => {
           if (!pendingGatePerson) return;
           void submitAttendanceAction(pendingGatePerson, {
             action: "in",
+            place: chosenPlace,
             scan_source: pendingGatePerson.scanSource,
           });
         }}
-        onConfirmOut={(outType) => {
+        onConfirmOut={(outType, chosenPlace) => {
           if (!pendingGatePerson) return;
           void submitAttendanceAction(pendingGatePerson, {
             action: "out",
             out_type: outType,
+            place: chosenPlace,
             scan_source: pendingGatePerson.scanSource,
           });
         }}
@@ -1560,9 +1563,33 @@ function GateScanConfirmDialog({
   place: string;
   busy: boolean;
   onClose: () => void;
-  onConfirmIn: () => void;
-  onConfirmOut: (outType: "field" | "real_out") => void;
+  onConfirmIn: (place: string) => void;
+  onConfirmOut: (outType: "field" | "real_out", place: string) => void;
 }) {
+  const [selectedPlace, setSelectedPlace] = useState<string>(place || "Office");
+  const [customPlace, setCustomPlace] = useState<string>("");
+  const [placeError, setPlaceError] = useState<string>("");
+
+  useEffect(() => {
+    if (person) {
+      const isPreset = ATTENDANCE_PLACES.some((p) => p.value === place);
+      setSelectedPlace(isPreset ? place : place ? "__custom__" : "Office");
+      setCustomPlace(isPreset ? "" : place || "");
+      setPlaceError("");
+    }
+  }, [person, place]);
+
+  function resolveChosenPlace(): string | null {
+    if (selectedPlace === "__custom__") {
+      if (!customPlace.trim()) {
+        setPlaceError("कृपया स्थानको नाम (Place) लेख्नुहोस्।");
+        return null;
+      }
+      return customPlace.trim();
+    }
+    return selectedPlace || "Office";
+  }
+
   const isCurrentlyIn = summary?.currentStatus === "in";
   const timeStr = nowTime.toLocaleTimeString("en-US", {
     hour: "2-digit",
@@ -1605,10 +1632,57 @@ function GateScanConfirmDialog({
                 <span className="text-muted-foreground">समय (Time):</span>
                 <span className="font-mono font-extrabold text-primary">{timeStr}</span>
               </div>
-              <div className="flex items-center justify-between">
-                <span className="text-muted-foreground">स्थान (Place):</span>
-                <span className="font-semibold">{place}</span>
+            </div>
+
+            <div>
+              <label className="flex items-center gap-1.5 text-xs font-bold text-foreground mb-1.5">
+                <MapPin className="size-3.5 text-primary" />
+                स्थान (Place) *
+              </label>
+              <div className="flex flex-wrap gap-1.5">
+                {ATTENDANCE_PLACES.map((p) => (
+                  <Button
+                    key={p.value}
+                    type="button"
+                    size="sm"
+                    variant={selectedPlace === p.value ? "default" : "outline"}
+                    onClick={() => {
+                      setSelectedPlace(p.value);
+                      setPlaceError("");
+                    }}
+                    className="h-8 text-xs font-bold"
+                  >
+                    {p.label}
+                  </Button>
+                ))}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={selectedPlace === "__custom__" ? "default" : "outline"}
+                  onClick={() => {
+                    setSelectedPlace("__custom__");
+                    setPlaceError("");
+                  }}
+                  className="h-8 text-xs font-bold"
+                >
+                  अन्य (Other)
+                </Button>
               </div>
+              {selectedPlace === "__custom__" && (
+                <Input
+                  className="mt-2"
+                  value={customPlace}
+                  onChange={(e) => {
+                    setCustomPlace(e.target.value);
+                    setPlaceError("");
+                  }}
+                  placeholder="स्थानको नाम लेख्नुहोस्..."
+                  maxLength={80}
+                />
+              )}
+              {placeError && (
+                <p className="mt-1 text-xs font-semibold text-destructive">{placeError}</p>
+              )}
             </div>
 
             {isCurrentlyIn ? (
@@ -1620,7 +1694,10 @@ function GateScanConfirmDialog({
                   <Button
                     type="button"
                     disabled={busy}
-                    onClick={() => onConfirmOut("field")}
+                    onClick={() => {
+                      const chosen = resolveChosenPlace();
+                      if (chosen) onConfirmOut("field", chosen);
+                    }}
                     className="h-auto flex-col gap-1 py-3 bg-info text-info-foreground hover:bg-info/90 font-extrabold"
                   >
                     <Briefcase className="size-5" />
@@ -1632,7 +1709,10 @@ function GateScanConfirmDialog({
                   <Button
                     type="button"
                     disabled={busy}
-                    onClick={() => onConfirmOut("real_out")}
+                    onClick={() => {
+                      const chosen = resolveChosenPlace();
+                      if (chosen) onConfirmOut("real_out", chosen);
+                    }}
                     className="h-auto flex-col gap-1 py-3 bg-warning text-warning-foreground hover:bg-warning/90 font-extrabold"
                   >
                     <LogOut className="size-5" />
@@ -1647,7 +1727,10 @@ function GateScanConfirmDialog({
               <Button
                 type="button"
                 disabled={busy}
-                onClick={onConfirmIn}
+                onClick={() => {
+                  const chosen = resolveChosenPlace();
+                  if (chosen) onConfirmIn(chosen);
+                }}
                 className="w-full h-11 gap-2 bg-success text-success-foreground hover:bg-success/90 font-extrabold"
               >
                 <LogIn className="size-5" />
