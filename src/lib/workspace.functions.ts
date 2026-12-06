@@ -4399,6 +4399,54 @@ export const recordVisitorEntry = createServerFn({ method: "POST" })
     return res.data as VisitorLog;
   });
 
+export const recordPublicVisitorEntry = createServerFn({ method: "POST" })
+  .inputValidator(
+    z.object({
+      owner_id: z.string().uuid("अमान्य संस्था QR कोड (Invalid Gate QR)."),
+      date_bs: z.string().trim().min(1).max(20),
+      visitor_name: z.string().trim().min(1, "नाम अनिवार्य छ।").max(120),
+      purpose: z.string().trim().min(1, "उद्देश्य अनिवार्य छ।").max(250),
+      num_people: z.number().int().min(1).max(500).default(1),
+      has_vehicle: z.boolean().default(false),
+      vehicle_type: z.string().trim().max(60).optional().default(""),
+      vehicle_number: z.string().trim().max(60).optional().default(""),
+    }),
+  )
+  .handler(async ({ data }) => {
+    if (data.has_vehicle) {
+      if (!data.vehicle_type.trim()) {
+        throw new Error("सवारीको प्रकार (Vehicle Type) अनिवार्य छ।");
+      }
+      if (!data.vehicle_number.trim()) {
+        throw new Error("सवारी नं. (Vehicle Number) अनिवार्य छ।");
+      }
+    }
+
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const nowIso = new Date().toISOString();
+    const res = await supabaseAdmin
+      .from("visitor_logs")
+      .insert({
+        owner_id: data.owner_id,
+        date_bs: data.date_bs,
+        visitor_name: data.visitor_name.trim(),
+        purpose: data.purpose.trim(),
+        num_people: data.num_people,
+        has_vehicle: data.has_vehicle,
+        vehicle_type: data.has_vehicle ? data.vehicle_type.trim() : "",
+        vehicle_number: data.has_vehicle ? data.vehicle_number.trim() : "",
+        visited_at: nowIso,
+        recorded_by: "Gate QR (Visitor)",
+      })
+      .select("id, visitor_name, date_bs, visited_at")
+      .single();
+
+    if (res.error) {
+      throw new Error(res.error.message || "आगन्तुक दर्ता सुरक्षित हुन सकेन।");
+    }
+    return res.data as { id: string; visitor_name: string; date_bs: string; visited_at: string };
+  });
+
 export const markVisitorOut = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator(z.object({ id: z.string().trim().min(1) }))

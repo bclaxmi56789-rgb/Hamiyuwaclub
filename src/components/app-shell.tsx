@@ -718,7 +718,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   }
 
   const location = useLocation();
-  const isLanding = location.pathname === "/landing";
+  const isPublicPage =
+    location.pathname === "/landing" || location.pathname === "/visitor-gate";
 
   useEffect(() => {
     contentRef.current?.scrollTo(0, 0);
@@ -764,8 +765,8 @@ export function AppShell({ children }: { children: ReactNode }) {
     ],
   );
 
-  // Hide the navigation sidebar and workspace header when viewing the Landing Page
-  if (isLanding) {
+  // Hide the navigation sidebar and auth wall when viewing public pages (Landing / Public Gate Visitor)
+  if (isPublicPage) {
     return (
       <AppContext.Provider value={appContextValue}>
         <div className="min-h-screen bg-background text-foreground">

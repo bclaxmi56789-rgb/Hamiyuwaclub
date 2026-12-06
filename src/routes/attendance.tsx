@@ -142,7 +142,7 @@ function formatDurationMs(ms: number): string {
 function isGateQrPayload(raw: string): boolean {
   const trimmed = raw.trim();
   if (!trimmed) return false;
-  if (/gate=1/i.test(trimmed) || trimmed.toUpperCase() === "GATE_QR") return true;
+  if (/gate=1|\/visitor-gate/i.test(trimmed) || trimmed.toUpperCase() === "GATE_QR") return true;
   try {
     const obj = JSON.parse(trimmed) as Record<string, unknown>;
     if (obj && typeof obj === "object" && String(obj["type"] || "").toUpperCase() === "GATE_QR") {
@@ -1499,6 +1499,7 @@ function AttendancePage() {
       {/* ── PRINTABLE GATE QR POSTER DIALOG ── */}
       <GateQrPosterDialog
         open={gatePosterOpen}
+        ownerId={userId || ""}
         orgName={appConfig.entity_name || "Sangstha"}
         onClose={() => setGatePosterOpen(false)}
       />
@@ -1872,16 +1873,19 @@ function FieldVisitDoneDialog({
 
 function GateQrPosterDialog({
   open,
+  ownerId,
   orgName,
   onClose,
 }: {
   open: boolean;
+  ownerId: string;
   orgName: string;
   onClose: () => void;
 }) {
   const [qrDataUrl, setQrDataUrl] = useState("");
+  const gatePath = `/visitor-gate?org=${encodeURIComponent(ownerId)}&name=${encodeURIComponent(orgName)}`;
   const gateUrl =
-    typeof window !== "undefined" ? `${window.location.origin}/attendance?gate=1` : "/attendance?gate=1";
+    typeof window !== "undefined" ? `${window.location.origin}${gatePath}` : gatePath;
 
   useEffect(() => {
     if (!open) return;
@@ -1910,27 +1914,27 @@ function GateQrPosterDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <QrCode className="size-5 text-primary" />
-            <span>गेट हाजिरी QR पोस्टर (Gate QR)</span>
+            <span>गेट हाजिरी तथा आगन्तुक QR पोस्टर</span>
           </DialogTitle>
           <DialogDescription>
-            यो QR प्रिन्ट गरी कार्यालयको गेटमा टाँस्नुहोस्। कर्मचारीले स्क्यान गर्दा नाम, मिति र समय स्वतः देखिन्छ।
+            आगन्तुकले फोनबाट स्क्यान गर्दा लग-इन नगरी सिधै आगन्तुक दर्ता खुल्छ। कर्मचारीले एप भित्रबाट स्क्यान गर्दा IN / OUT हाजिरी हुन्छ।
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col items-center justify-center rounded-xl border bg-white p-6 text-center text-black">
           <div className="text-base font-black">{orgName}</div>
           <div className="text-xs font-bold text-neutral-600 mb-3">
-            गेट हाजिरी (GATE ATTENDANCE QR)
+            GATE QR (आगन्तुक तथा कर्मचारी हाजिरी)
           </div>
           {qrDataUrl ? (
-            <img src={qrDataUrl} alt="Gate Attendance QR" className="size-56 rounded-lg border" />
+            <img src={qrDataUrl} alt="Gate Attendance & Visitor QR" className="size-56 rounded-lg border" />
           ) : (
             <div className="size-56 flex items-center justify-center border rounded-lg text-xs text-neutral-500">
               QR तयार हुँदैछ...
             </div>
           )}
           <div className="mt-3 text-xs font-semibold text-neutral-700">
-            पहिलो स्क्यान: IN (प्रवेश) · दोस्रो स्क्यान: OUT (Field / Real Out)
+            आगन्तुक: फोन क्यामेराबाट स्क्यान गर्नुहोस् · कर्मचारी: एप भित्रबाट स्क्यान गर्नुहोस्
           </div>
         </div>
 

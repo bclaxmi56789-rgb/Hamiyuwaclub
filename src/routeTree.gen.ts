@@ -32,6 +32,7 @@ import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SettingsRouteImport } from './routes/settings'
 import { Route as TripDriverRouteImport } from './routes/trip-driver'
 import { Route as VendorsRouteImport } from './routes/vendors'
+import { Route as VisitorGateRouteImport } from './routes/visitor-gate'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -148,6 +149,11 @@ const VendorsRoute = VendorsRouteImport.update({
   path: '/vendors',
   getParentRoute: () => rootRouteImport,
 } as any)
+const VisitorGateRoute = VisitorGateRouteImport.update({
+  id: '/visitor-gate',
+  path: '/visitor-gate',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -173,6 +179,7 @@ export interface FileRoutesByFullPath {
   '/settings': typeof SettingsRoute
   '/trip-driver': typeof TripDriverRoute
   '/vendors': typeof VendorsRoute
+  '/visitor-gate': typeof VisitorGateRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -198,6 +205,7 @@ export interface FileRoutesByTo {
   '/settings': typeof SettingsRoute
   '/trip-driver': typeof TripDriverRoute
   '/vendors': typeof VendorsRoute
+  '/visitor-gate': typeof VisitorGateRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -224,6 +232,7 @@ export interface FileRoutesById {
   '/settings': typeof SettingsRoute
   '/trip-driver': typeof TripDriverRoute
   '/vendors': typeof VendorsRoute
+  '/visitor-gate': typeof VisitorGateRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -251,6 +260,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/trip-driver'
     | '/vendors'
+    | '/visitor-gate'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -276,6 +286,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/trip-driver'
     | '/vendors'
+    | '/visitor-gate'
   id:
     | '__root__'
     | '/'
@@ -301,6 +312,7 @@ export interface FileRouteTypes {
     | '/settings'
     | '/trip-driver'
     | '/vendors'
+    | '/visitor-gate'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -327,6 +339,7 @@ export interface RootRouteChildren {
   SettingsRoute: typeof SettingsRoute
   TripDriverRoute: typeof TripDriverRoute
   VendorsRoute: typeof VendorsRoute
+  VisitorGateRoute: typeof VisitorGateRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -492,6 +505,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof VendorsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/visitor-gate': {
+      id: '/visitor-gate'
+      path: '/visitor-gate'
+      fullPath: '/visitor-gate'
+      preLoaderRoute: typeof VisitorGateRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -519,6 +539,7 @@ const rootRouteChildren: RootRouteChildren = {
   SettingsRoute: SettingsRoute,
   TripDriverRoute: TripDriverRoute,
   VendorsRoute: VendorsRoute,
+  VisitorGateRoute: VisitorGateRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
