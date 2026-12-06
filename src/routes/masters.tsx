@@ -119,6 +119,7 @@ const getEmptyForm = (defaultWard = "1"): Person => {
     no_of_rental_rooms: null,
     ghardhani_name: "",
     ghardhani_ref: "",
+    home_available: true,
   };
 };
 
@@ -165,6 +166,7 @@ function useLocalityPhotoSrc(value: string): string {
 function Masters() {
   const { query, ward: appWard, setWard, signedIn } = useWorkspace();
   const [selectedWard, setSelectedWard] = useState<string>("all");
+  const [availabilityFilter, setAvailabilityFilter] = useState<"available" | "not_available" | "all">("available");
   const [search, setSearch] = useState("");
   const [openModal, setOpenModal] = useState(false);
   const [editingCard, setEditingCard] = useState<string | null>(null);
@@ -438,8 +440,14 @@ function Masters() {
   const formTotalDueAmount = formDueMonths.reduce((s, dm) => s + (dm.amount ?? formMonthlyFee), 0);
   const formOverdueCount = formDueMonths.filter((d) => d.isOverdue).length;
 
+  const allPeopleList = query.data?.people ?? [];
+  const availableCount = allPeopleList.filter((p) => p.home_available !== false).length;
+  const notAvailableCount = allPeopleList.filter((p) => p.home_available === false).length;
+
   const people =
-    query.data?.people.filter((p) => {
+    allPeopleList.filter((p) => {
+      if (availabilityFilter === "available" && p.home_available === false) return false;
+      if (availabilityFilter === "not_available" && p.home_available !== false) return false;
       if (selectedWard !== "all" && p.ward !== selectedWard) return false;
       const term = search.toLowerCase();
       const planNames = p.plans?.map((x) => x.name).join(" ") || "";
@@ -572,6 +580,7 @@ function Masters() {
       no_of_rental_rooms: p.no_of_rental_rooms ?? null,
       ghardhani_name: p.ghardhani_name || "",
       ghardhani_ref: p.ghardhani_ref || "",
+      home_available: p.home_available !== false,
     });
     setIsCreatingPlan(false);
     setNewPlanForm({
@@ -741,7 +750,12 @@ function Masters() {
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    if (!form.name.trim() || !form.tole.trim() || !form.ward) {
+    const isHomeAvailable = form.home_available !== false;
+    if (!form.ward) {
+      setErr("वडा नं. अनिवार्य छ (Ward is required).");
+      return;
+    }
+    if (isHomeAvailable && (!form.name.trim() || !form.tole.trim())) {
       setErr("वडा नं., नाम र टोल अनिवार्य छन् (Ward, name and tole are required).");
       return;
     }
@@ -755,7 +769,7 @@ function Masters() {
       setErr("इमेल ठेगाना अमान्य छ (Invalid email address format).");
       return;
     }
-    if (!form.plans || form.plans.length === 0) {
+    if (isHomeAvailable && (!form.plans || form.plans.length === 0)) {
       setErr("कम्तिमा एउटा सेवा योजना छनोट गर्नुहोस् (Please select at least one plan).");
       return;
     }
@@ -830,14 +844,23 @@ function Masters() {
         form.plans = [...(form.plans || []), createdSub];
       }
 
-      form.plan = form.plans
+      form.plan = (form.plans || [])
         .map((sp) =>
           sp.quantity && sp.quantity > 1 ? `${sp.name} (${sp.quantity} ${sp.uom || ""})` : sp.name,
         )
         .join(", ");
-      form.plan_id = form.plans[0]?.plan_id || "";
+      form.plan_id = form.plans?.[0]?.plan_id || "";
 
-      await saveRecord({ data: form });
+      await saveRecord({
+        data: {
+          ...form,
+          home_available: form.home_available !== false,
+          name:
+            form.name.trim() ||
+            (form.home_available === false ? "घरमा नभेटिएको (Pending)" : ""),
+          tole: form.tole.trim() || (form.home_available === false ? "अज्ञात" : ""),
+        },
+      });
       await queryClient.invalidateQueries({ queryKey: ["workspace"] });
       setOpenModal(false);
       setForm(getEmptyForm(selectedWard !== "all" ? selectedWard : appWard || "1"));
@@ -871,7 +894,48 @@ function Masters() {
   return (
     <WorkspacePage title="People Master">
       {/* Top Header & Navigation Tabs */}
-      <div className="mb-5 border-b pb-3" />
+      <div className="mb-4 flex flex-wrap items-center gap-2 border-b pb-3">
+        <Button
+          type="button"
+          size="sm"
+          variant={availabilityFilter === "available" ? "default" : "outline"}
+          onClick={() => {
+            setAvailabilityFilter("available");
+            setPage(1);
+          }}
+          className="font-bold"
+        >
+          उपलब्ध ग्राहक ({availableCount})
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant={availabilityFilter === "not_available" ? "default" : "outline"}
+          onClick={() => {
+            setAvailabilityFilter("not_available");
+            setPage(1);
+          }}
+          className={`font-bold ${
+            availabilityFilter === "not_available"
+              ? "bg-violet-600 text-white hover:bg-violet-700"
+              : "border-violet-400/50 text-violet-700 dark:text-violet-300"
+          }`}
+        >
+          घरमा नभेटिएका / अपूर्ण ({notAvailableCount})
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant={availabilityFilter === "all" ? "default" : "outline"}
+          onClick={() => {
+            setAvailabilityFilter("all");
+            setPage(1);
+          }}
+          className="font-bold"
+        >
+          सबै ({allPeopleList.length})
+        </Button>
+      </div>
 
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-1 flex-wrap items-center gap-2">
@@ -952,6 +1016,11 @@ function Masters() {
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5 font-bold text-sm text-foreground">
                           <span className="truncate">{p.name}</span>
+                          {p.home_available === false && (
+                            <span className="inline-flex items-center rounded-full bg-violet-100 dark:bg-violet-950/60 border border-violet-300 dark:border-violet-700 px-2 py-0.5 text-[10px] font-bold text-violet-700 dark:text-violet-300 shrink-0">
+                              घरमा नभेटिएको (Pending)
+                            </span>
+                          )}
                           {natureEmoji(p.nature) && (
                             <span
                               className="text-base shrink-0 leading-none"
@@ -1241,6 +1310,49 @@ function Masters() {
 
             <form onSubmit={handleSave} className="flex flex-1 flex-col overflow-hidden">
               <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+                {/* Step 0: Are people available at home? */}
+                <div className="rounded-xl border-2 border-primary/20 bg-primary/5 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-black text-foreground">
+                        घरमा मानिस उपलब्ध छन्? (Are people available at home?) *
+                      </div>
+                      <div className="text-[11px] text-muted-foreground">
+                        घरमा मानिस नभेटिएमा GPS, घरको फोटो र उपलब्ध विवरण मात्र सेभ गरी पछि पूरा गर्न सकिन्छ।
+                      </div>
+                    </div>
+                    <div className="flex gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={form.home_available !== false ? "default" : "outline"}
+                        onClick={() => setForm((prev) => ({ ...prev, home_available: true }))}
+                        className="font-bold"
+                      >
+                        छ (Yes)
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={form.home_available === false ? "default" : "outline"}
+                        onClick={() => setForm((prev) => ({ ...prev, home_available: false }))}
+                        className={`font-bold ${
+                          form.home_available === false
+                            ? "bg-violet-600 text-white hover:bg-violet-700"
+                            : ""
+                        }`}
+                      >
+                        छैन (No — Not Available)
+                      </Button>
+                    </div>
+                  </div>
+                  {form.home_available === false && (
+                    <div className="rounded-lg border border-violet-300 bg-violet-50 dark:bg-violet-950/40 dark:border-violet-800 px-3 py-2 text-xs font-medium text-violet-800 dark:text-violet-200">
+                      घरमा मानिस अनुपस्थित मोड: केवल <b>वडा, GPS, घरको फोटो</b> र सम्भव भएका विवरण मात्र भर्नुहोस्। नाम, फोन र योजना अर्को पटक भर्न मिल्नेछ (नक्सामा छुट्टै बैजनी रङमा देखिनेछ)।
+                    </div>
+                  )}
+                </div>
+
                 {/* Row 1: District and Municipality */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
@@ -1367,18 +1479,24 @@ function Masters() {
                 {/* Row 3: Customer Name */}
                 <div>
                   <label className="block text-xs font-semibold text-muted-foreground">
-                    फर्म/व्यक्ति श्री (Customer Name) *
+                    फर्म/व्यक्ति श्री (Customer Name){form.home_available !== false ? " *" : " (थाहा भएमा / Optional)"}
                   </label>
                   <input
                     aria-label="Name"
                     className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
-                    placeholder="उदा: राम बहादुर श्रेष्ठ वा हिमालयन ट्रेडर्स"
+                    placeholder={
+                      form.home_available === false
+                        ? "थाहा भए नाम लेख्नुहोस्, नत्र खाली छोड्नुहोस्..."
+                        : "उदा: राम बहादुर श्रेष्ठ वा हिमालयन ट्रेडर्स"
+                    }
                     value={form.name}
                     maxLength={100}
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
                   />
                 </div>
 
+                {form.home_available !== false && (
+                  <>
                 {/* Row 4: Plan and Joining Date */}
                 <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
@@ -1962,12 +2080,14 @@ function Masters() {
                     )}
                   </div>
                 </div>
+                  </>
+                )}
 
                 {/* Row 5: Tole and Phone */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
                     <label className="block text-xs font-semibold text-muted-foreground">
-                      टोल (Tole) *
+                      टोल (Tole){form.home_available !== false ? " *" : " (थाहा भएमा / Optional)"}
                     </label>
                     <SearchSelect
                       className="mt-1"
@@ -2053,24 +2173,28 @@ function Masters() {
                     )}
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-muted-foreground">
-                      सम्पर्क नं. (Phone Number)
-                    </label>
-                    <input
-                      aria-label="Phone"
-                      className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
-                      placeholder="९८xxxxxxxx (१० अंक)"
-                      inputMode="numeric"
-                      maxLength={10}
-                      value={form.phone}
-                      onChange={(e) =>
-                        setForm({ ...form, phone: e.target.value.replace(/\D/g, "") })
-                      }
-                    />
-                  </div>
+                  {form.home_available !== false && (
+                    <div>
+                      <label className="block text-xs font-semibold text-muted-foreground">
+                        सम्पर्क नं. (Phone Number)
+                      </label>
+                      <input
+                        aria-label="Phone"
+                        className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
+                        placeholder="९८xxxxxxxx (१० अंक)"
+                        inputMode="numeric"
+                        maxLength={10}
+                        value={form.phone}
+                        onChange={(e) =>
+                          setForm({ ...form, phone: e.target.value.replace(/\D/g, "") })
+                        }
+                      />
+                    </div>
+                  )}
                 </div>
 
+                {form.home_available !== false && (
+                  <>
                 {/* Row 6: PAN and Email */}
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <div>
@@ -2108,6 +2232,8 @@ function Masters() {
                     />
                   </div>
                 </div>
+                  </>
+                )}
 
                 {/* Row 7: Full Address */}
                 <div>
@@ -2293,6 +2419,8 @@ function Masters() {
                       डेलिभरी तथा संकलनको लागि घरको मुख्य ढोका, तल्ला र कोठा संख्या अनिवार्य छन्।
                     </p>
                   </div>
+                  {form.home_available !== false && (
+                  <>
                   <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
                     <div>
                       <label
@@ -2431,6 +2559,8 @@ function Masters() {
                       </p>
                     )}
                   </div>
+                  </>
+                  )}
                 </div>
               </div>
 

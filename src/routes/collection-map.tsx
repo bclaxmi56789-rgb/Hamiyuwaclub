@@ -1244,14 +1244,19 @@ function CollectionMapPage() {
       const lat = c.displayLat;
       const lng = c.displayLng;
       const isSelected = selectedCustomer?.card === c.card && selectedCustomer?.ward === c.ward;
+      const isHomeUnavailable = c.home_available === false;
       const hasDue = c.dueAmount > 0;
 
-      // Determine bubble size based on due amount:
+      // Determine bubble size based on availability / due amount:
       let size = 26; // default
       let color = "#ef4444"; // red
       let zIndex = 100;
 
-      if (!hasDue) {
+      if (isHomeUnavailable) {
+        size = 24;
+        color = "#8b5cf6"; // violet/purple (home not available / pending details)
+        zIndex = 120;
+      } else if (!hasDue) {
         size = 18;
         color = "#10b981"; // green (no due)
         zIndex = 50;
@@ -1338,9 +1343,11 @@ function CollectionMapPage() {
       // Tooltip hover
       marker.bindTooltip(
         `<b>${c.name}</b> (कार्ड: ${c.card})<br/>वडा ${c.ward}, ${c.tole}${c.isApproximateArea ? ' <span style="color:#d97706;font-weight:bold;">(वडा क्षेत्र)</span>' : ""}${c.nature ? `<br/>🏷️ व्यवसाय: ${natureEmoji(c.nature)} ${c.nature}` : ""}<br/>${
-          hasDue
-            ? `<span style="color:#ef4444;font-weight:bold;">बाँकी रकम: रु. ${c.dueAmount.toLocaleString("en-IN")}</span>`
-            : `<span style="color:#10b981;">✓ सबै चुक्ता</span>`
+          isHomeUnavailable
+            ? `<span style="color:#7c3aed;font-weight:bold;">🟣 घरमा नभेटिएको (Pending Details)</span>`
+            : hasDue
+              ? `<span style="color:#ef4444;font-weight:bold;">बाँकी रकम: रु. ${c.dueAmount.toLocaleString("en-IN")}</span>`
+              : `<span style="color:#10b981;">✓ सबै चुक्ता</span>`
         }${c.distanceFromDriver !== undefined ? `<br/><span style="color:#2563eb;font-weight:bold;">🚗 दुरी: ${formatDistance(c.distanceFromDriver)}</span>` : ""}`,
         { direction: "top", offset: [0, -size / 2 - 4] },
       );

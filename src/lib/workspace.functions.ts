@@ -140,8 +140,9 @@ export const saveCustomer = createServerFn({ method: "POST" })
       municipality: z.string().trim().max(80).optional().default(""),
       ward: z.string().regex(/^[1-9]\d?$/),
       card: z.string().trim().max(20).optional().default(""),
-      name: z.string().trim().min(1).max(100),
-      tole: z.string().trim().min(1).max(80),
+      name: z.string().trim().max(100).optional().default(""),
+      tole: z.string().trim().max(80).optional().default(""),
+      home_available: z.boolean().optional().default(true),
       phone: z.string().trim().optional().default(""),
       email: z.string().trim().max(100).optional().default(""),
       pan: z.string().trim().max(20).optional().default(""),
@@ -195,15 +196,31 @@ export const saveCustomer = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data, context }) => {
+    const isHomeAvailable = data.home_available !== false;
+    const resolvedName =
+      data.name.trim() || (isHomeAvailable ? "" : "घरमा नभेटिएको (Pending)");
+    const resolvedTole = data.tole.trim() || (isHomeAvailable ? "" : "अज्ञात");
+    if (isHomeAvailable && !resolvedName) {
+      throw new Error("ग्राहकको नाम (Name) अनिवार्य छ।");
+    }
+    if (isHomeAvailable && !resolvedTole) {
+      throw new Error("टोल (Tole) अनिवार्य छ।");
+    }
     if (data.phone && !/^9\d{9}$/.test(data.phone)) {
       throw new Error("Contact number must be 10 digits starting with 9.");
     }
     if (data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) {
       throw new Error("इमेल ढाँचा मिलेन (Invalid email format).");
     }
-    const rpcRes = await context.supabase.rpc("save_customer_master", { p: data });
+    const normalizedPayload = {
+      ...data,
+      name: resolvedName,
+      tole: resolvedTole,
+      home_available: isHomeAvailable,
+    };
+    const rpcRes = await context.supabase.rpc("save_customer_master", { p: normalizedPayload });
     if (!rpcRes.error) {
-      return rpcRes.data as unknown as Person;
+      return { ...(rpcRes.data as unknown as Person), home_available: isHomeAvailable };
     }
     let card = data.card.trim();
     if (!card) {
@@ -232,9 +249,10 @@ export const saveCustomer = createServerFn({ method: "POST" })
       owner_id: context.userId,
       ward: data.ward,
       card,
-      name: data.name,
-      tole: data.tole,
+      name: resolvedName,
+      tole: resolvedTole,
       phone: data.phone,
+      home_available: isHomeAvailable,
     };
     // Include new fields only when provided (safe if migration 0004/0005/0006 applied)
     if (data.district) upsertPayload.district = data.district;
@@ -279,8 +297,8 @@ export const saveCustomer = createServerFn({ method: "POST" })
             owner_id: context.userId,
             ward: data.ward,
             card,
-            name: data.name,
-            tole: data.tole,
+            name: resolvedName,
+            tole: resolvedTole,
             phone: data.phone,
           },
           { onConflict: "owner_id,ward,card" },

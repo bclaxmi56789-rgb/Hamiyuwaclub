@@ -850,7 +850,9 @@ export function DashboardLiveMap({
         }
       }
 
-      const bgColor = isGreen ? "#10b981" : "#ef4444"; // Green or Red
+      const isHomeUnavailable = c.home_available === false;
+      const bgColor = isHomeUnavailable ? "#8b5cf6" : isGreen ? "#10b981" : "#ef4444"; // Purple, Green, or Red
+      const displayStatusText = isHomeUnavailable ? "घरमा नभेटिएको (Pending Details)" : statusText;
       const size = isSelected ? 38 : isGreen ? 30 : 34;
       const zIndex = isSelected ? 2000 : isGreen ? 200 : 500;
 
@@ -902,8 +904,8 @@ export function DashboardLiveMap({
         `<b>${emoji} ${c.name}</b> (कार्ड: ${c.card})<br/>
          💼 पेसा/व्यवसाय: <b>${natureLabel(c.nature) || "घरायसी / अन्य"}</b><br/>
          वडा ${c.ward}, ${c.tole}${c.isApproximateArea ? ' <span style="color:#d97706;font-weight:bold;">(वडा क्षेत्र)</span>' : ""}<br/>
-         <span style="color:${isGreen ? "#059669" : "#dc2626"}; font-weight:bold;">
-           ${isGreen ? "🟢 " : "🔴 "}${statusText}
+         <span style="color:${isHomeUnavailable ? "#7c3aed" : isGreen ? "#059669" : "#dc2626"}; font-weight:bold;">
+           ${isHomeUnavailable ? "🟣 " : isGreen ? "🟢 " : "🔴 "}${displayStatusText}
          </span>
          ${
            c.nearestWorkerDistance !== undefined

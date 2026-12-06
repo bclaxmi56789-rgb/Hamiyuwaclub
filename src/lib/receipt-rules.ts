@@ -191,6 +191,7 @@ export type Person = {
   no_of_rental_rooms?: number | null;
   ghardhani_name?: string; // house owner (landlord) name — for companies / rentals, from People Master
   ghardhani_ref?: string; // "ward:card" reference of the ghardhani in People Master
+  home_available?: boolean; // false when people were not at home during initial capture (GPS/photo only)
 };
 export type ReceiptMonthItem = { m: number; amt: number; year?: number };
 export type Receipt = Person & {

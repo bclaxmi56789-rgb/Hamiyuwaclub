@@ -458,13 +458,14 @@ function TripDriverPage() {
           );
         }
 
+        const isHomeUnavailable = person.home_available === false;
         return {
           ...person,
           planned,
           done,
           extra: Math.max(0, done - planned),
-          color: status.color,
-          statusLabel: status.label,
+          color: isHomeUnavailable ? "#8b5cf6" : status.color,
+          statusLabel: isHomeUnavailable ? "घरमा नभेटिएको (Pending)" : status.label,
           complete: done >= planned,
           inProgress: done > 0 && done < planned,
           lastTrip: lastTrip.get(key) ?? null,
