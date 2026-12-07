@@ -327,9 +327,18 @@ export function DigitalCard({ person, receipts, onClose }: DigitalCardProps) {
         </div>
         <div class="foot">${np(today) || ""} • ${kind === "card" ? `${escapeHtml(clubName)} — Member Card` : "Member Receipt"}</div>
       </div>
-      <div class="company-tag" style="margin-top:2mm;display:flex;flex-direction:column;align-items:center;gap:1.2mm;">
-        <img src="${escapeHtml(sewaLogoUrl)}" alt="Sewa Ma Hajir" style="max-height:18mm;max-width:100%;object-fit:contain;border-radius:2mm" />
-        <div class="cmeta" style="font-weight:800;font-size:.95em;">📞 9815570176, 9700339851</div>
+      <div class="card" style="margin-top:2mm;padding:2.5mm;background:#f8fafc;">
+        <div style="display:flex;align-items:center;gap:2.5mm;text-align:left;">
+          <img src="${escapeHtml(sewaLogoUrl)}" alt="Sewa Ma Hajir" style="width:${size === "thermal58" ? "15mm" : size === "sticker" ? "13mm" : "22mm"};height:${size === "thermal58" ? "15mm" : size === "sticker" ? "13mm" : "22mm"};object-fit:contain;border-radius:2mm;flex-shrink:0;" />
+          <div style="flex:1;min-width:0;">
+            <div style="font-weight:900;font-size:1.05em;line-height:1.15;">सेवामा हाजिर · SEWA MA HAJIR</div>
+            <div style="font-size:.8em;margin-top:.5mm;font-weight:600;">भरपर्दो मिस्त्री, तपाईंको ढोकामा</div>
+            <div style="font-size:.7em;font-weight:800;margin-top:.5mm;letter-spacing:.03em;opacity:.85;">ELECTRICAL · PLUMBING · REPAIR</div>
+            <div style="margin-top:1mm;padding-top:1mm;border-top:1px dashed #94a3b8;font-family:ui-monospace,monospace;font-weight:900;font-size:.92em;">
+              📞 9815570176, 9700339851
+            </div>
+          </div>
+        </div>
       </div>
       <script>setTimeout(function(){ window.print(); }, 500);<\/script>
       </body></html>`;
@@ -497,15 +506,26 @@ export function DigitalCard({ person, receipts, onClose }: DigitalCardProps) {
             <span>{config.entity_name || "हामी युवा क्लब"} — Member Card</span>
           </div>
 
-          {/* Bottom Partner Banner: Sewa Ma Hajir Logo + Phone Numbers */}
-          <div className="bg-white border-t px-5 py-3 flex flex-col items-center justify-center gap-1.5 text-center">
+          {/* Bottom Partner Card: Sewa Ma Hajir Full-Width Layout */}
+          <div className="bg-slate-50 border-t px-5 py-3.5 flex items-center gap-4">
             <img
               src="/sewa-ma-hajir-logo.jpg"
               alt="Sewa Ma Hajir"
-              className="h-16 w-auto object-contain rounded-lg"
+              className="size-16 shrink-0 object-contain rounded-xl shadow-xs"
             />
-            <div className="text-xs font-extrabold font-mono text-neutral-900">
-              📞 9815570176, 9700339851
+            <div className="flex-1 min-w-0">
+              <div className="text-sm font-black text-neutral-900 leading-tight">
+                सेवामा हाजिर · SEWA MA HAJIR
+              </div>
+              <div className="text-xs font-semibold text-neutral-700 mt-0.5">
+                भरपर्दो मिस्त्री, तपाईंको ढोकामा
+              </div>
+              <div className="text-[10px] font-extrabold tracking-wider text-blue-900 uppercase mt-0.5">
+                ELECTRICAL · PLUMBING · REPAIR
+              </div>
+              <div className="mt-1.5 pt-1.5 border-t border-dashed border-neutral-300 text-xs font-extrabold font-mono text-neutral-900">
+                📞 9815570176, 9700339851
+              </div>
             </div>
           </div>
         </div>
