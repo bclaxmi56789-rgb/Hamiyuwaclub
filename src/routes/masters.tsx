@@ -164,7 +164,7 @@ function useLocalityPhotoSrc(value: string): string {
 }
 
 function Masters() {
-  const { query, ward: appWard, setWard, signedIn } = useWorkspace();
+  const { query, ward: appWard, setWard, signedIn, isAdmin } = useWorkspace();
   const [selectedWard, setSelectedWard] = useState<string>("all");
   const [availabilityFilter, setAvailabilityFilter] = useState<"available" | "not_available" | "all">("available");
   const [search, setSearch] = useState("");
@@ -811,7 +811,7 @@ function Masters() {
     setBusy(true);
     setErr("");
     try {
-      if (isCreatingPlan && newPlanForm.name.trim()) {
+      if (isAdmin && isCreatingPlan && newPlanForm.name.trim()) {
         if (newPlanForm.amount <= 0) {
           setErr("नयाँ योजनाको लागि मान्य मासिक रकम प्रविष्ट गर्नुहोस्।");
           setBusy(false);
@@ -1527,26 +1527,28 @@ function Masters() {
                         plans supported)।
                       </span>
                     </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setIsCreatingPlan(!isCreatingPlan)}
-                        className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"
-                      >
-                        <Plus className="size-3.5" />{" "}
-                        {isCreatingPlan
-                          ? "रद्द (फिर्ता हुनुहोस्)"
-                          : "Plan Master मा नयाँ योजना थप्ने"}
-                      </button>
-                      <Link
-                        to="/plans"
-                        target="_blank"
-                        className="text-xs text-muted-foreground hover:underline flex items-center gap-1"
-                        title="Plan Master पृष्ठ"
-                      >
-                        <Layers className="size-3.5" />
-                      </Link>
-                    </div>
+                    {isAdmin && (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setIsCreatingPlan(!isCreatingPlan)}
+                          className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"
+                        >
+                          <Plus className="size-3.5" />{" "}
+                          {isCreatingPlan
+                            ? "रद्द (फिर्ता हुनुहोस्)"
+                            : "Plan Master मा नयाँ योजना थप्ने"}
+                        </button>
+                        <Link
+                          to="/plans"
+                          target="_blank"
+                          className="text-xs text-muted-foreground hover:underline flex items-center gap-1"
+                          title="Plan Master पृष्ठ"
+                        >
+                          <Layers className="size-3.5" />
+                        </Link>
+                      </div>
+                    )}
                   </div>
 
                   {/* Subscribed Plans List */}
