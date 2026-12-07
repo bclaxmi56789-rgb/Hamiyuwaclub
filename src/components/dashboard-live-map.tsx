@@ -725,29 +725,29 @@ export function DashboardLiveMap({
       const icon = L.divIcon({
         className: "team-member-icon",
         html: `
-          <div style="position:relative; width:44px; height:44px; cursor:pointer;">
+          <div style="position:relative; width:30px; height:30px; cursor:pointer;">
             ${
               !stale
-                ? `<div style="position:absolute; inset:-6px; border-radius:9999px; background:${meta.color}; opacity:0.25; animation:ping 1.5s cubic-bezier(0,0,0.2,1) infinite;"></div>`
+                ? `<div style="position:absolute; inset:-4px; border-radius:9999px; background:${meta.color}; opacity:0.25; animation:ping 1.5s cubic-bezier(0,0,0.2,1) infinite;"></div>`
                 : ""
             }
             <div style="
-              width:44px; height:44px; border-radius:9999px;
+              width:30px; height:30px; border-radius:9999px;
               background:${stale ? "#94a3b8" : meta.color};
-              border:3px solid #ffffff;
-              box-shadow:0 4px 14px rgba(0,0,0,0.4);
+              border:2px solid #ffffff;
+              box-shadow:0 3px 10px rgba(0,0,0,0.35);
               display:flex; align-items:center; justify-content:center;
-              font-size:20px;
+              font-size:14px;
             ">${meta.emoji}</div>
             <div style="
-              position:absolute; bottom:-22px; left:50%; transform:translateX(-50%);
+              position:absolute; bottom:-17px; left:50%; transform:translateX(-50%);
               background:${stale ? "#64748b" : meta.color}; color:#ffffff;
-              font-size:10px; font-weight:800; padding:2px 6px; border-radius:4px;
-              white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.3); max-width:140px; overflow:hidden; text-overflow:ellipsis;
+              font-size:9px; font-weight:800; padding:1px 5px; border-radius:4px;
+              white-space:nowrap; box-shadow:0 2px 5px rgba(0,0,0,0.3); max-width:120px; overflow:hidden; text-overflow:ellipsis;
             ">${displayName}</div>
           </div>`,
-        iconSize: [44, 44],
-        iconAnchor: [22, 22],
+        iconSize: [30, 30],
+        iconAnchor: [15, 15],
       });
 
       const tooltipContent = `<b>${m.name}</b>${m.designation ? ` (${m.designation})` : ` (${meta.label})`}<br/>
@@ -853,7 +853,7 @@ export function DashboardLiveMap({
       const isHomeUnavailable = c.home_available === false;
       const bgColor = isHomeUnavailable ? "#8b5cf6" : isGreen ? "#10b981" : "#ef4444"; // Purple, Green, or Red
       const displayStatusText = isHomeUnavailable ? "घरमा नभेटिएको (Pending Details)" : statusText;
-      const size = isSelected ? 38 : isGreen ? 30 : 34;
+      const size = isSelected ? 26 : isGreen ? 18 : 22;
       const zIndex = isSelected ? 2000 : isGreen ? 200 : 500;
 
       const pinIcon = L.divIcon({
@@ -862,28 +862,28 @@ export function DashboardLiveMap({
           <div style="position: relative; width: ${size}px; height: ${size}px; cursor: pointer; z-index: ${zIndex};">
             ${
               !isGreen
-                ? `<div style="position: absolute; inset: -4px; border-radius: 9999px; background-color: ${bgColor}; opacity: 0.3; animation: ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>`
+                ? `<div style="position: absolute; inset: -3px; border-radius: 9999px; background-color: ${bgColor}; opacity: 0.3; animation: ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>`
                 : ""
             }
             <div style="
               width: ${size}px; height: ${size}px; border-radius: 9999px;
               background-color: ${bgColor};
-              border: ${isSelected ? "3px solid #1d4ed8" : c.isApproximateArea ? "2px dashed #fbbf24" : "2.5px solid #ffffff"};
-              box-shadow: 0 4px 10px rgba(0,0,0,0.35);
+              border: ${isSelected ? "2.5px solid #1d4ed8" : c.isApproximateArea ? "2px dashed #fbbf24" : "2px solid #ffffff"};
+              box-shadow: 0 3px 8px rgba(0,0,0,0.35);
               display: flex; align-items: center; justify-content: center;
-              font-size: ${size >= 36 ? "18px" : "15px"};
+              font-size: ${size >= 24 ? "12px" : "10px"};
               color: #ffffff;
             ">
               ${emoji}
             </div>
             ${
               isGreen
-                ? `<span style="position: absolute; bottom: -3px; right: -3px; display: flex; align-items: center; justify-content: center; width: 15px; height: 15px; background: #047857; color: #ffffff; border: 1.5px solid #ffffff; border-radius: 9999px; font-size: 10px; font-weight: 900;">✓</span>`
+                ? `<span style="position: absolute; bottom: -2px; right: -2px; display: flex; align-items: center; justify-content: center; width: 11px; height: 11px; background: #047857; color: #ffffff; border: 1.5px solid #ffffff; border-radius: 9999px; font-size: 7px; font-weight: 900;">✓</span>`
                 : ""
             }
             ${
               c.isApproximateArea
-                ? `<div style="position: absolute; top: -14px; left: 50%; transform: translateX(-50%); background-color: #78350f; color: #fef3c7; font-size: 8px; font-weight: bold; padding: 1px 4px; border-radius: 3px; white-space: nowrap;">वडा ${c.ward}</div>`
+                ? `<div style="position: absolute; top: -13px; left: 50%; transform: translateX(-50%); background-color: #78350f; color: #fef3c7; font-size: 7px; font-weight: bold; padding: 1px 3px; border-radius: 3px; white-space: nowrap;">वडा ${c.ward}</div>`
                 : ""
             }
           </div>
@@ -896,7 +896,8 @@ export function DashboardLiveMap({
       marker.on("click", () => {
         setSelectedPerson(c);
         if (mapRef.current) {
-          mapRef.current.flyTo([c.displayLat, c.displayLng], 16, { duration: 0.8 });
+          const nextZoom = Math.min(19, Math.max(mapRef.current.getZoom() + 1, 18));
+          mapRef.current.flyTo([c.displayLat, c.displayLng], nextZoom, { duration: 0.7 });
         }
       });
 

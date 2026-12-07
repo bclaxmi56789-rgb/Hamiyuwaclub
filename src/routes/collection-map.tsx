@@ -1578,25 +1578,13 @@ function CollectionMapPage() {
     }
   };
 
-  // Select customer & zoom to them
+  // Select customer & zoom in to them (never zoom out)
   const handleSelectCustomer = (c: CustomerWithDue) => {
     setSelectedCustomer(c);
     const map = mapRef.current;
     if (!map) return;
-
-    if (driverLocation) {
-      // Zoom to fit both driver and customer
-      map.fitBounds(
-        [
-          [driverLocation.latitude, driverLocation.longitude],
-          [c.displayLat, c.displayLng],
-        ],
-        { padding: [70, 70], maxZoom: 16 },
-      );
-    } else {
-      // Zoom to customer location
-      map.flyTo([c.displayLat, c.displayLng], 16, { duration: 1 });
-    }
+    const nextZoom = Math.min(19, Math.max(map.getZoom() + 1, 18));
+    map.flyTo([c.displayLat, c.displayLng], nextZoom, { duration: 0.7 });
   };
 
   // One-click Navigate to New Receipt

@@ -678,30 +678,30 @@ function TripDriverPage() {
       const icon = L.divIcon({
         className: "team-vehicle-icon",
         html: `
-          <div style="position:relative; width:46px; height:42px; cursor:pointer;">
+          <div style="position:relative; width:30px; height:28px; cursor:pointer;">
             ${
               !stale
-                ? `<div style="position:absolute; inset:-6px; border-radius:12px; background:${st.color}; opacity:0.25; animation:ping 1.5s cubic-bezier(0,0,0.2,1) infinite;"></div>`
+                ? `<div style="position:absolute; inset:-4px; border-radius:8px; background:${st.color}; opacity:0.25; animation:ping 1.5s cubic-bezier(0,0,0.2,1) infinite;"></div>`
                 : ""
             }
             <div style="
-              width:46px; height:42px; border-radius:12px;
+              width:30px; height:28px; border-radius:8px;
               background:#ffffff;
-              border:3px solid ${badgeBg};
-              box-shadow:0 4px 14px rgba(0,0,0,0.4);
+              border:2px solid ${badgeBg};
+              box-shadow:0 3px 10px rgba(0,0,0,0.35);
               display:flex; align-items:center; justify-content:center;
-              font-size:24px; line-height:1;
+              font-size:15px; line-height:1;
             ">${st.emoji}</div>
             <div style="
-              position:absolute; bottom:-20px; left:50%; transform:translateX(-50%);
+              position:absolute; bottom:-17px; left:50%; transform:translateX(-50%);
               background:${badgeBg}; color:#ffffff;
-              font-size:10px; font-weight:800; padding:2px 6px; border-radius:4px;
-              white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.3);
-              max-width:140px; overflow:hidden; text-overflow:ellipsis;
+              font-size:9px; font-weight:800; padding:1px 5px; border-radius:4px;
+              white-space:nowrap; box-shadow:0 2px 5px rgba(0,0,0,0.3);
+              max-width:120px; overflow:hidden; text-overflow:ellipsis;
             ">${label}</div>
           </div>`,
-        iconSize: [46, 42],
-        iconAnchor: [23, 21],
+        iconSize: [30, 28],
+        iconAnchor: [15, 14],
       });
 
       const tooltipHtml = `<b>${m.name}</b>${m.designation ? ` (${m.designation})` : ` (${st.label})`}<br/>
@@ -794,18 +794,18 @@ function TripDriverPage() {
     const driverIcon = L.divIcon({
       className: "principal-driver-icon",
       html: `
-        <div style="position: relative; width: 44px; height: 44px; cursor: grab;">
+        <div style="position: relative; width: 30px; height: 30px; cursor: grab;">
           <div style="position: absolute; inset: 0; border-radius: 9999px; background-color: #2563eb; opacity: 0.3; animation: ping 1.5s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
-          <div style="width: 44px; height: 44px; border-radius: 9999px; background-color: #1e40af; border: 3px solid #ffffff; box-shadow: 0 4px 14px rgba(37,99,235,0.6); display: flex; align-items: center; justify-content: center; font-size: 20px;">
+          <div style="width: 30px; height: 30px; border-radius: 9999px; background-color: #1e40af; border: 2px solid #ffffff; box-shadow: 0 3px 10px rgba(37,99,235,0.55); display: flex; align-items: center; justify-content: center; font-size: 14px;">
             🛻
           </div>
-          <div style="position: absolute; bottom: -20px; left: 50%; transform: translateX(-50%); background-color: #1e3a8a; color: #ffffff; font-size: 10px; font-weight: bold; padding: 2px 6px; border-radius: 4px; white-space: nowrap; box-shadow: 0 2px 5px rgba(0,0,0,0.3);">
+          <div style="position: absolute; bottom: -17px; left: 50%; transform: translateX(-50%); background-color: #1e3a8a; color: #ffffff; font-size: 9px; font-weight: bold; padding: 1px 5px; border-radius: 4px; white-space: nowrap; box-shadow: 0 2px 5px rgba(0,0,0,0.3);">
             ${broadcasterName} (${broadcasterDesignation})
           </div>
         </div>
       `,
-      iconSize: [44, 44],
-      iconAnchor: [22, 22],
+      iconSize: [30, 30],
+      iconAnchor: [15, 15],
     });
 
     if (driverMarkerRef.current) {
@@ -864,8 +864,8 @@ function TripDriverPage() {
     markersLayer.clearLayers();
 
     filteredCustomers.forEach((c) => {
-      const size = c.complete ? 20 : c.inProgress ? 26 : 30;
       const isSelected = selectedCustomer?.card === c.card && selectedCustomer?.ward === c.ward;
+      const size = isSelected ? 24 : c.complete ? 16 : c.inProgress ? 19 : 22;
       const badge = c.complete
         ? c.extra > 0
           ? `✓+${np(c.extra)}`
@@ -897,11 +897,11 @@ function TripDriverPage() {
               box-shadow: 0 4px 10px rgba(0,0,0,0.35);
               display: flex; align-items: center; justify-content: center;
               color: #ffffff; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-              font-weight: 800; font-size: ${size >= 30 ? "10px" : "9px"}; letter-spacing: -0.5px;
+              font-weight: 800; font-size: ${size >= 22 ? "9px" : "8px"}; letter-spacing: -0.5px;
             ">${badge}</div>
             ${
               natureEmoji(c.nature)
-                ? `<span style="position: absolute; top: -6px; right: -6px; display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; font-size: 11px; line-height: 1; background-color: #ffffff; border: 1px solid #d4d4d8; border-radius: 9999px; box-shadow: 0 1px 3px rgba(0,0,0,0.3);">${natureEmoji(c.nature)}</span>`
+                ? `<span style="position: absolute; top: -5px; right: -5px; display: inline-flex; align-items: center; justify-content: center; min-width: 13px; height: 13px; font-size: 9px; line-height: 1; background-color: #ffffff; border: 1px solid #d4d4d8; border-radius: 9999px; box-shadow: 0 1px 3px rgba(0,0,0,0.3);">${natureEmoji(c.nature)}</span>`
                 : ""
             }
             ${
@@ -1225,17 +1225,8 @@ function TripDriverPage() {
     setTripErr("");
     const map = mapRef.current;
     if (!map) return;
-    if (driverLocation) {
-      map.fitBounds(
-        [
-          [driverLocation.latitude, driverLocation.longitude],
-          [c.displayLat, c.displayLng],
-        ],
-        { padding: [70, 70], maxZoom: 16 },
-      );
-    } else {
-      map.flyTo([c.displayLat, c.displayLng], 16, { duration: 1 });
-    }
+    const nextZoom = Math.min(19, Math.max(map.getZoom() + 1, 18));
+    map.flyTo([c.displayLat, c.displayLng], nextZoom, { duration: 0.7 });
   };
 
   const handleOpenDirections = (c: CustomerWithTrips) => {
