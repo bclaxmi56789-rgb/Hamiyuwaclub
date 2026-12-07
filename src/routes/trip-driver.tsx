@@ -1058,31 +1058,47 @@ function TripDriverPage() {
       // Broadcast to dashboard live map
       broadcastToDashboard(lat, lng);
 
-      setDriverTrail((prev) => {
-        const last = prev[prev.length - 1];
-        if (last && Math.abs(last[0] - lat) < 0.000005 && Math.abs(last[1] - lng) < 0.000005)
-          return prev;
-        if (last && getDistanceInMeters(last[0], last[1], lat, lng) < 10) return prev;
-        return [...prev.slice(-499), [lat, lng] as [number, number]];
-      });
+      const accuracy = Number.isFinite(position.coords.accuracy)
+        ? Number(position.coords.accuracy.toFixed(1))
+        : null;
+      const isCoarseGps = accuracy !== null && accuracy > 120;
 
-      // While a trip session is running, buffer every GPS fix so it can be
-      // persisted and shown to admin later on the trip history.
-      if (activeTripRef.current) {
+      if (!isCoarseGps) {
+        setDriverTrail((prev) => {
+          const last = prev[prev.length - 1];
+          if (last && Math.abs(last[0] - lat) < 0.000005 && Math.abs(last[1] - lng) < 0.000005)
+            return prev;
+          const dist = last ? getDistanceInMeters(last[0], last[1], lat, lng) : 0;
+          if (last && dist < 10) return prev;
+          if (last && dist > 1500) return prev;
+          return [...prev.slice(-499), [lat, lng] as [number, number]];
+        });
+      }
+
+      // While a trip session is running, buffer only accurate, realistic GPS fixes
+      // (skip coarse cell-tower/IP fallbacks > 120m accuracy and impossible-speed spikes).
+      if (activeTripRef.current && !isCoarseGps) {
         const buffer = pendingPointsRef.current;
         const lastPoint = buffer[buffer.length - 1];
-        const accuracy = Number.isFinite(position.coords.accuracy)
-          ? Number(position.coords.accuracy.toFixed(1))
-          : null;
-        if (lastPoint && getDistanceInMeters(lastPoint.lat, lastPoint.lng, lat, lng) < 5) {
-          // Same spot — just extend the recording time so duration stays true
-          lastPoint.recorded_at = new Date().toISOString();
-        } else {
-          buffer.push({ lat, lng, accuracy, recorded_at: new Date().toISOString() });
-        }
-        setTripPendingPoints(buffer.length);
-        if (buffer.length >= 3) {
-          void flushTripPoints();
+        const nowIso = new Date().toISOString();
+        const distFromLast = lastPoint ? getDistanceInMeters(lastPoint.lat, lastPoint.lng, lat, lng) : 0;
+        const dtSec = lastPoint
+          ? Math.max(1, (Date.now() - new Date(lastPoint.recorded_at).getTime()) / 1000)
+          : 999;
+        const speedKmh = (distFromLast / dtSec) * 3.6;
+        const isSpike = Boolean(lastPoint && distFromLast > 400 && speedKmh > 140);
+
+        if (!isSpike) {
+          if (lastPoint && distFromLast < 5) {
+            // Same spot — just extend the recording time so duration stays true
+            lastPoint.recorded_at = nowIso;
+          } else {
+            buffer.push({ lat, lng, accuracy, recorded_at: nowIso });
+          }
+          setTripPendingPoints(buffer.length);
+          if (buffer.length >= 3) {
+            void flushTripPoints();
+          }
         }
       }
 

@@ -370,7 +370,28 @@ export function DashboardLiveMap({
     setSelectedTripId(session.id);
     setTripTrailLoading(true);
     try {
-      const points = await getTripSessionPointsFn({ data: { session_id: session.id } });
+      const rawPoints = await getTripSessionPointsFn({ data: { session_id: session.id } });
+      // Filter out coarse cell-tower/IP fixes (>120m accuracy) and impossible-speed GPS spikes
+      const accuratePoints = rawPoints.filter((p) => p.accuracy == null || p.accuracy <= 120);
+      const basePoints = accuratePoints.length > 0 ? accuratePoints : rawPoints;
+      const points: typeof rawPoints = [];
+      for (const p of basePoints) {
+        const prev = points[points.length - 1];
+        if (!prev) {
+          points.push(p);
+          continue;
+        }
+        const dist = getDistanceInMeters(prev.lat, prev.lng, p.lat, p.lng);
+        const dtSec = Math.max(
+          1,
+          (new Date(p.recorded_at).getTime() - new Date(prev.recorded_at).getTime()) / 1000,
+        );
+        const speedKmh = (dist / dtSec) * 3.6;
+        if (dist > 400 && speedKmh > 140) {
+          continue; // skip impossible GPS jump
+        }
+        points.push(p);
+      }
       setTripTrail(points);
       if (tripTrailLayerRef.current) {
         tripTrailLayerRef.current.clearLayers();
