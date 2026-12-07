@@ -299,8 +299,20 @@ export function DigitalCard({ person, receipts, onClose }: DigitalCardProps) {
         <div class="sign"><div>बुझाउनेको सही</div><div>बुझिलिनेको सही</div></div>`
         : "";
 
+    const sewaLogoUrl =
+      typeof window !== "undefined"
+        ? `${window.location.origin}/sewa-ma-hajir-logo.jpg`
+        : "/sewa-ma-hajir-logo.jpg";
+    const clubName = config.entity_name || "हामी युवा क्लब";
+
     const html = `<html><head><meta charset="utf-8"><title>${kind === "card" ? "Member Card" : "Member Receipt"} – ${escapeHtml(person.name)}</title>
       <style>${PRINT_STYLE(size, kind === "receipt")}</style></head><body>
+      <div class="company-tag" style="margin-top:0;margin-bottom:2mm;">
+        ${config.logo_url ? `<img src="${escapeHtml(config.logo_url)}" alt="" style="max-height:11mm;max-width:100%;object-fit:contain;margin-bottom:1mm" />` : ""}
+        <div class="cname">${escapeHtml(clubName)}</div>
+        ${config.address ? `<div class="caddr">${escapeHtml(config.address)}</div>` : ""}
+        ${config.pan_vat ? `<div class="cmeta">PAN: ${escapeHtml(config.pan_vat)}${config.phone ? ` • ${escapeHtml(config.phone)}` : ""}</div>` : config.phone ? `<div class="cmeta">${escapeHtml(config.phone)}</div>` : ""}
+      </div>
       <div class="${kind === "card" ? "card" : ""}">
         ${headHtml(person, kind === "receipt")}
         <div class="rows">
@@ -313,13 +325,11 @@ export function DigitalCard({ person, receipts, onClose }: DigitalCardProps) {
             <div style="font-size:.7em;opacity:.7">QR स्क्यान / बारकोड</div>
           </div>
         </div>
-        <div class="foot">${np(today) || ""} • ${kind === "card" ? "Sangstha — Member Card" : "Member Receipt"}</div>
+        <div class="foot">${np(today) || ""} • ${kind === "card" ? `${escapeHtml(clubName)} — Member Card` : "Member Receipt"}</div>
       </div>
-      <div class="company-tag">
-        ${config.logo_url ? `<img src="${escapeHtml(config.logo_url)}" alt="" style="max-height:10mm;max-width:100%;object-fit:contain;margin-bottom:1mm" />` : ""}
-        <div class="cname">${escapeHtml(config.entity_name || "")}</div>
-        ${config.address ? `<div class="caddr">${escapeHtml(config.address)}</div>` : ""}
-        ${config.pan_vat ? `<div class="cmeta">PAN: ${escapeHtml(config.pan_vat)}${config.phone ? ` • ${escapeHtml(config.phone)}` : ""}</div>` : config.phone ? `<div class="cmeta">${escapeHtml(config.phone)}</div>` : ""}
+      <div class="company-tag" style="margin-top:2mm;display:flex;flex-direction:column;align-items:center;gap:1.2mm;">
+        <img src="${escapeHtml(sewaLogoUrl)}" alt="Sewa Ma Hajir" style="max-height:18mm;max-width:100%;object-fit:contain;border-radius:2mm" />
+        <div class="cmeta" style="font-weight:800;font-size:.95em;">📞 9815570176, 9700339851</div>
       </div>
       <script>setTimeout(function(){ window.print(); }, 500);<\/script>
       </body></html>`;
@@ -367,8 +377,27 @@ export function DigitalCard({ person, receipts, onClose }: DigitalCardProps) {
         {/* Card body — details + QR only, no ledger */}
         <div
           style={{ fontFamily: "'Noto Sans', 'Segoe UI', Arial, sans-serif" }}
-          className="rounded-2xl shadow-2xl overflow-hidden"
+          className="rounded-2xl shadow-2xl overflow-hidden bg-white"
         >
+          {/* Top Club Banner: Hami Yuwa Club */}
+          <div className="bg-white border-b px-5 py-3 flex items-center justify-center gap-3 text-center">
+            {config.logo_url && (
+              <img
+                src={config.logo_url}
+                alt={config.entity_name || "हामी युवा क्लब"}
+                className="h-10 w-10 object-contain shrink-0"
+              />
+            )}
+            <div className="min-w-0">
+              <div className="text-sm font-black text-neutral-900">
+                {config.entity_name || "हामी युवा क्लब"}
+              </div>
+              {config.address && (
+                <div className="text-[11px] text-neutral-500">{config.address}</div>
+              )}
+            </div>
+          </div>
+
           {/* Header */}
           <div
             style={{
@@ -465,7 +494,19 @@ export function DigitalCard({ person, receipts, onClose }: DigitalCardProps) {
           >
             <span>{person.municipality || ""} • {person.district || ""}</span>
             <span className="font-mono">{np(today)}</span>
-            <span>Sangstha — Member Card</span>
+            <span>{config.entity_name || "हामी युवा क्लब"} — Member Card</span>
+          </div>
+
+          {/* Bottom Partner Banner: Sewa Ma Hajir Logo + Phone Numbers */}
+          <div className="bg-white border-t px-5 py-3 flex flex-col items-center justify-center gap-1.5 text-center">
+            <img
+              src="/sewa-ma-hajir-logo.jpg"
+              alt="Sewa Ma Hajir"
+              className="h-16 w-auto object-contain rounded-lg"
+            />
+            <div className="text-xs font-extrabold font-mono text-neutral-900">
+              📞 9815570176, 9700339851
+            </div>
           </div>
         </div>
       </div>
