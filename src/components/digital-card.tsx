@@ -81,31 +81,31 @@ async function barcodeSvg(card: string, opts?: { width?: number; height?: number
 /* vector scaling: CODE128 barcode stays crisp at any print size */
 const SIZE_CSS: Record<PrintSize, string> = {
   a4: `
-    @page { size: A4; margin: 10mm; }
-    body { width: 190mm; font-size: 14px; }
-    .qr { width: 34mm; height: 34mm; }
-    .bc { width: 70mm; height: 18mm; }
-    .head { font-size: 22px; padding: 6mm; }
-    .row { padding: 2.5mm 4mm; font-size: 14px; }
-    .lbl { font-size: 11px; }
+    @page { size: A4; margin: 6mm; }
+    body { width: 100%; max-width: 112mm; font-size: 11px; }
+    .qr { width: 24mm; height: 24mm; }
+    .bc { width: 52mm; height: 11mm; }
+    .head { font-size: 15px; padding: 2.8mm 3.5mm; }
+    .row { padding: 1mm 3mm; font-size: 10.5px; }
+    .lbl { font-size: 9px; }
   `,
   sticker: `
-    @page { size: 100mm 60mm; margin: 3mm; }
-    body { width: 94mm; font-size: 9px; }
-    .qr { width: 20mm; height: 20mm; }
-    .bc { width: 44mm; height: 10mm; }
-    .head { font-size: 12px; padding: 2mm 3mm; }
-    .row { padding: 0.6mm 3mm; font-size: 8.5px; }
-    .lbl { font-size: 7px; }
+    @page { size: 100mm 60mm; margin: 2mm; }
+    body { width: 100%; max-width: 92mm; font-size: 8px; }
+    .qr { width: 16mm; height: 16mm; }
+    .bc { width: 38mm; height: 8mm; }
+    .head { font-size: 10px; padding: 1.5mm 2.5mm; }
+    .row { padding: 0.4mm 2.5mm; font-size: 7.5px; }
+    .lbl { font-size: 6.5px; }
   `,
   thermal58: `
-    @page { size: 58mm auto; margin: 2mm; }
-    body { width: 54mm; font-size: 10px; }
-    .qr { width: 26mm; height: 26mm; }
-    .bc { width: 48mm; height: 10mm; }
-    .head { font-size: 12px; padding: 2mm 1mm; }
-    .row { padding: 0.4mm 1mm; font-size: 9.5px; }
-    .lbl { font-size: 7.5px; }
+    @page { size: 58mm auto; margin: 1.5mm; }
+    body { width: 100%; max-width: 48mm; font-size: 8.5px; }
+    .qr { width: 20mm; height: 20mm; }
+    .bc { width: 42mm; height: 8mm; }
+    .head { font-size: 10.5px; padding: 1.5mm 2mm; }
+    .row { padding: 0.4mm 1.5mm; font-size: 8px; }
+    .lbl { font-size: 7px; }
   `,
 };
 
@@ -119,32 +119,47 @@ const PRINT_STYLE = (size: PrintSize, receipt: boolean) => `
     -webkit-print-color-adjust: exact; print-color-adjust: exact;
   }
   .qr { display: block; image-rendering: pixelated; }
-  .bc { display: block; }
-  .card { border: 2px solid #000; border-radius: 3mm; overflow: hidden; }
+  .bc { display: block; max-width: 100%; }
+  .bc svg { width: 100%; height: 100%; display: block; }
+  .card { border: 1.5px solid #000; border-radius: 2.5mm; overflow: hidden; page-break-inside: avoid; }
   .head { background: #1d4ed8; color: #fff; }
   .head .name { font-weight: 800; }
-  .head .sub { opacity: .85; }
-  .rows { padding: 2mm 0; }
-  .row { display: flex; justify-content: space-between; gap: 2mm; }
+  .head .sub { opacity: .88; font-size: .85em; }
+  .rows { position: relative; padding: 1.2mm 0; overflow: hidden; }
+  .rows > *:not(.wm) { position: relative; z-index: 1; }
+  .wm {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 58%;
+    max-width: 40mm;
+    max-height: 40mm;
+    object-fit: contain;
+    opacity: 0.1;
+    pointer-events: none;
+    z-index: 0;
+  }
+  .row { display: flex; justify-content: space-between; gap: 1.5mm; }
   .row + .row { border-top: 1px dashed #cbd5e1; }
   .lbl { color: #64748b; flex-shrink: 0; }
-  .val { font-weight: 700; text-align: right; word-break: break-word; }
+  .val { font-weight: 700; text-align: right; word-break: break-word; min-width: 0; }
   .center { text-align: center; }
   .mono { font-family: ui-monospace, monospace; }
-  .foot { border-top: 1px solid #000; padding: 1.5mm; text-align: center; font-size: 0.75em; }
-  .company-tag { margin-top: 2mm; padding: 1.5mm 2mm; border: 1.5px solid #000; border-radius: 2mm; text-align: center; font-size: .9em; }
-  .company-tag .cname { font-weight: 800; font-size: 1.15em; }
-  .company-tag .caddr { margin-top: .5mm; opacity: .85; font-size: .85em; }
-  .company-tag .cmeta { margin-top: .3mm; font-size: .8em; font-family: ui-monospace, monospace; }
-  .sec-title { font-weight: 800; letter-spacing: .08em; border-bottom: 1px solid #000; padding: 1mm 0; margin-top: 2mm; }
+  .foot { border-top: 1px solid #000; padding: 1mm 1.5mm; text-align: center; font-size: 0.75em; }
+  .company-tag { margin-top: 1.5mm; padding: 1.2mm 2mm; border: 1.5px solid #000; border-radius: 2mm; text-align: center; font-size: .88em; page-break-inside: avoid; }
+  .company-tag .cname { font-weight: 800; font-size: 1.1em; }
+  .company-tag .caddr { margin-top: .3mm; opacity: .85; font-size: .82em; }
+  .company-tag .cmeta { margin-top: .3mm; font-size: .78em; font-family: ui-monospace, monospace; }
+  .sec-title { font-weight: 800; letter-spacing: .08em; border-bottom: 1px solid #000; padding: 1mm 0; margin-top: 1.5mm; }
   table { width: 100%; border-collapse: collapse; }
-  th, td { border: 1px solid #000; padding: 1mm 1.5mm; text-align: left; vertical-align: top; }
+  th, td { border: 1px solid #000; padding: .8mm 1.2mm; text-align: left; vertical-align: top; }
   th { background: #e2e8f0; font-weight: 700; }
   .num { text-align: right; }
-  .sign { display: flex; justify-content: space-between; margin-top: 8mm; gap: 10mm; }
+  .sign { display: flex; justify-content: space-between; margin-top: 6mm; gap: 8mm; }
   .sign div { flex: 1; border-top: 1px solid #000; padding-top: 1mm; text-align: center; font-size: .85em; }
-  .qrbox { display: flex; flex-direction: column; align-items: center; gap: 1mm; margin: 2mm 0; }
-  .slogan { text-align: center; font-size: .8em; margin-top: 2mm; font-style: italic; }
+  .qrbox { display: flex; flex-direction: column; align-items: center; gap: .6mm; margin: 1.2mm 0 .5mm 0; }
+  .slogan { text-align: center; font-size: .8em; margin-top: 1.5mm; font-style: italic; }
   ${SIZE_CSS[size]}
   ${receipt ? `.card { border-radius: 1mm; } .head { background: #fff; color: #000; border-bottom: 2px solid #000; }` : ""}
 `;
@@ -273,19 +288,18 @@ export function DigitalCard({ person, receipts, onClose }: DigitalCardProps) {
         ? `<div class="sec-title">योजना तथा दर · PLANS & RATES</div>
         <table><thead><tr><th>योजना</th><th class="num">दर (रु.)</th><th class="num">परिमाण</th></tr></thead><tbody>
         ${(person.plans ?? person.plan
-            ? (person.plans ?? [{ name: person.plan || "—", chargeable_amount: 0, quantity: 1 }])
-            : []
+          ? (person.plans ?? [{ name: person.plan || "—", chargeable_amount: 0, quantity: 1 }])
+          : []
+        )
+          .map(
+            (p) =>
+              `<tr><td>${escapeHtml(p.name)}</td><td class="num">${(p.chargeable_amount || 0).toLocaleString("en-IN")}</td><td class="num">${p.quantity || 1}</td></tr>`
           )
-            .map(
-              (p) =>
-                `<tr><td>${escapeHtml(p.name)}</td><td class="num">${(p.chargeable_amount || 0).toLocaleString("en-IN")}</td><td class="num">${p.quantity || 1}</td></tr>`
-            )
-            .join("")}
+          .join("")}
         </tbody></table>
         <div class="sec-title">भुक्तानी विवरण · PAYMENTS</div>
-        ${
-          personReceipts.length > 0
-            ? `<table><thead><tr><th>र.नं.</th><th>मिति</th><th>महिना</th><th>माध्यम</th><th class="num">रकम</th></tr></thead><tbody>
+        ${personReceipts.length > 0
+          ? `<table><thead><tr><th>र.नं.</th><th>मिति</th><th>महिना</th><th>माध्यम</th><th class="num">रकम</th></tr></thead><tbody>
           ${personReceipts
             .map(
               (r) =>
@@ -294,21 +308,26 @@ export function DigitalCard({ person, receipts, onClose }: DigitalCardProps) {
             .join("")}
           <tr><td colspan="4" class="num"><b>कुल भुक्तानी</b></td><td class="num"><b>${totalReceived.toLocaleString("en-IN")}</b></td></tr>
           </tbody></table>`
-            : `<div style="padding:1mm 0">कुनै भुक्तानी रेकर्ड छैन।</div>`
+          : `<div style="padding:1mm 0">कुनै भुक्तानी रेकर्ड छैन।</div>`
         }
         <div class="sign"><div>बुझाउनेको सही</div><div>बुझिलिनेको सही</div></div>`
         : "";
 
-    const sewaLogoUrl =
-      typeof window !== "undefined"
-        ? `${window.location.origin}/sewa-ma-hajir-logo.jpg`
-        : "/sewa-ma-hajir-logo.jpg";
+    const resolveUrl = (url: string) => {
+      if (!url) return "";
+      if (/^(https?:|data:|blob:)/i.test(url)) return url;
+      if (typeof window !== "undefined") {
+        return `${window.location.origin}${url.startsWith("/") ? "" : "/"}${url}`;
+      }
+      return url;
+    };
+    const sewaLogoUrl = resolveUrl("/sewa-ma-hajir-logo.jpg");
+    const clubLogoUrl = resolveUrl(config.logo_url || "");
     const clubName = config.entity_name || "हामी युवा क्लब";
 
     const html = `<html><head><meta charset="utf-8"><title>${kind === "card" ? "Member Card" : "Member Receipt"} – ${escapeHtml(person.name)}</title>
       <style>${PRINT_STYLE(size, kind === "receipt")}</style></head><body>
-      <div class="company-tag" style="margin-top:0;margin-bottom:2mm;">
-        ${config.logo_url ? `<img src="${escapeHtml(config.logo_url)}" alt="" style="max-height:11mm;max-width:100%;object-fit:contain;margin-bottom:1mm" />` : ""}
+      <div class="company-tag" style="margin-top:0;margin-bottom:1.5mm;">
         <div class="cname">${escapeHtml(clubName)}</div>
         ${config.address ? `<div class="caddr">${escapeHtml(config.address)}</div>` : ""}
         ${config.pan_vat ? `<div class="cmeta">PAN: ${escapeHtml(config.pan_vat)}${config.phone ? ` • ${escapeHtml(config.phone)}` : ""}</div>` : config.phone ? `<div class="cmeta">${escapeHtml(config.phone)}</div>` : ""}
@@ -316,25 +335,26 @@ export function DigitalCard({ person, receipts, onClose }: DigitalCardProps) {
       <div class="${kind === "card" ? "card" : ""}">
         ${headHtml(person, kind === "receipt")}
         <div class="rows">
-          ${size === "a4" || size === "thermal58" ? `<div class="center" style="margin-bottom:1mm"><b>${escapeHtml(person.name)}</b>${kind === "receipt" ? ` <span class="mono">(${escapeHtml(person.card)})</span>` : ""}</div>` : ""}
+          ${clubLogoUrl ? `<img class="wm" src="${escapeHtml(clubLogoUrl)}" alt="" />` : ""}
+          ${size === "a4" || size === "thermal58" ? `<div class="center" style="margin-bottom:.8mm"><b>${escapeHtml(person.name)}</b>${kind === "receipt" ? ` <span class="mono">(${escapeHtml(person.card)})</span>` : ""}</div>` : ""}
           ${detailsRows(person)}
           ${receiptBody}
           <div class="qrbox">
             ${qr ? `<img class="qr" src="${qr}" alt="QR" />` : ""}
-            ${bc ? `<div class="bc">${bc}</div><div class="mono" style="font-size:.85em">${escapeHtml(person.card)}</div>` : ""}
-            <div style="font-size:.7em;opacity:.7">QR स्क्यान / बारकोड</div>
+            ${bc ? `<div class="bc">${bc}</div><div class="mono" style="font-size:.8em">${escapeHtml(person.card)}</div>` : ""}
+            <div style="font-size:.65em;opacity:.7">QR स्क्यान / बारकोड</div>
           </div>
         </div>
         <div class="foot">${np(today) || ""} • ${kind === "card" ? `${escapeHtml(clubName)} — Member Card` : "Member Receipt"}</div>
       </div>
-      <div class="card" style="margin-top:2mm;padding:2.5mm;background:#f8fafc;">
-        <div style="display:flex;align-items:center;gap:2.5mm;text-align:left;">
-          <img src="${escapeHtml(sewaLogoUrl)}" alt="Sewa Ma Hajir" style="width:${size === "thermal58" ? "15mm" : size === "sticker" ? "13mm" : "22mm"};height:${size === "thermal58" ? "15mm" : size === "sticker" ? "13mm" : "22mm"};object-fit:contain;border-radius:2mm;flex-shrink:0;" />
+      <div class="card" style="margin-top:1.5mm;padding:1.8mm;background:#f8fafc;">
+        <div style="display:flex;align-items:center;gap:2mm;text-align:left;">
+          <img src="${escapeHtml(sewaLogoUrl)}" alt="Sewa Ma Hajir" style="width:${size === "thermal58" ? "13mm" : size === "sticker" ? "11mm" : "18mm"};height:${size === "thermal58" ? "13mm" : size === "sticker" ? "11mm" : "18mm"};object-fit:contain;border-radius:1.5mm;flex-shrink:0;" />
           <div style="flex:1;min-width:0;">
-            <div style="font-weight:900;font-size:1.05em;line-height:1.15;">सेवामा हाजिर · SEWA MA HAJIR</div>
-            <div style="font-size:.8em;margin-top:.5mm;font-weight:600;">भरपर्दो मिस्त्री, तपाईंको ढोकामा</div>
-            <div style="font-size:.7em;font-weight:800;margin-top:.5mm;letter-spacing:.03em;opacity:.85;">ELECTRICAL · PLUMBING · REPAIR</div>
-            <div style="margin-top:1mm;padding-top:1mm;border-top:1px dashed #94a3b8;font-family:ui-monospace,monospace;font-weight:900;font-size:.92em;">
+            <div style="font-weight:900;font-size:.98em;line-height:1.15;">सेवामा हाजिर · SEWA MA HAJIR</div>
+            <div style="font-size:.76em;margin-top:.3mm;font-weight:600;">भरपर्दो मिस्त्री, तपाईंको ढोकामा</div>
+            <div style="font-size:.66em;font-weight:800;margin-top:.3mm;letter-spacing:.02em;opacity:.85;">ELECTRICAL · PLUMBING · REPAIR</div>
+            <div style="margin-top:.8mm;padding-top:.8mm;border-top:1px dashed #94a3b8;font-family:ui-monospace,monospace;font-weight:900;font-size:.86em;">
               📞 9815570176, 9700339851
             </div>
           </div>
@@ -389,22 +409,13 @@ export function DigitalCard({ person, receipts, onClose }: DigitalCardProps) {
           className="rounded-2xl shadow-2xl overflow-hidden bg-white"
         >
           {/* Top Club Banner: Hami Yuwa Club */}
-          <div className="bg-white border-b px-5 py-3 flex items-center justify-center gap-3 text-center">
-            {config.logo_url && (
-              <img
-                src={config.logo_url}
-                alt={config.entity_name || "हामी युवा क्लब"}
-                className="h-10 w-10 object-contain shrink-0"
-              />
-            )}
-            <div className="min-w-0">
-              <div className="text-sm font-black text-neutral-900">
-                {config.entity_name || "हामी युवा क्लब"}
-              </div>
-              {config.address && (
-                <div className="text-[11px] text-neutral-500">{config.address}</div>
-              )}
+          <div className="bg-white border-b px-5 py-2.5 text-center">
+            <div className="text-sm font-black text-neutral-900">
+              {config.entity_name || "हामी युवा क्लब"}
             </div>
+            {config.address && (
+              <div className="text-[11px] text-neutral-500">{config.address}</div>
+            )}
           </div>
 
           {/* Header */}
@@ -456,9 +467,17 @@ export function DigitalCard({ person, receipts, onClose }: DigitalCardProps) {
             </div>
           </div>
 
-          {/* Body — details only */}
-          <div className="bg-white px-5 py-4">
-            <div className="divide-y divide-dashed divide-border">
+          {/* Body — details only (with club logo watermark) */}
+          <div className="relative bg-white px-5 py-4 overflow-hidden">
+            {config.logo_url && (
+              <img
+                src={config.logo_url}
+                alt=""
+                aria-hidden="true"
+                className="pointer-events-none select-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-48 max-h-48 object-contain opacity-[0.08] z-0"
+              />
+            )}
+            <div className="relative z-10 divide-y divide-dashed divide-border">
               {[
                 ["कार्ड नं.", person.card],
                 person.email && ["इमेल", person.email],
