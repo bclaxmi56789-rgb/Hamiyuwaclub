@@ -9,6 +9,7 @@ import { X, Printer, CreditCard, ReceiptText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   np,
+  todayBS,
   MONTHS,
   type Person,
   type Receipt,
@@ -29,19 +30,7 @@ const escapeHtml = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 function todayBSStr(): string {
-  try {
-    const parts = new Intl.DateTimeFormat("en-US", {
-      timeZone: "Asia/Kathmandu",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    }).formatToParts(new Date());
-    const p = (n: string) => Number(parts.find((x) => x.type === n)?.value);
-    const NepaliDate = require("nepali-date-converter").default;
-    return NepaliDate.fromAD(new Date(p("year"), p("month") - 1, p("day"))).format("YYYY/MM/DD", "en");
-  } catch {
-    return "";
-  }
+  return todayBS();
 }
 
 async function qrDataUrl(person: Person, size = 260): Promise<string> {
@@ -124,7 +113,7 @@ const PRINT_STYLE = (size: PrintSize, receipt: boolean) => `
   .card { border: 1.5px solid #000; border-radius: 2.5mm; overflow: hidden; page-break-inside: avoid; }
   .head { background: #1d4ed8; color: #fff; }
   .head .name { font-weight: 800; }
-  .head .sub { opacity: .88; font-size: .85em; }
+  .head .sub { font-weight: 700; font-size: .85em; }
   .rows { position: relative; padding: 1.2mm 0; overflow: hidden; }
   .rows > *:not(.wm) { position: relative; z-index: 1; }
   .wm {
@@ -136,21 +125,21 @@ const PRINT_STYLE = (size: PrintSize, receipt: boolean) => `
     max-width: 40mm;
     max-height: 40mm;
     object-fit: contain;
-    opacity: 0.1;
+    opacity: 0.08;
     pointer-events: none;
     z-index: 0;
   }
   .row { display: flex; justify-content: space-between; gap: 1.5mm; }
-  .row + .row { border-top: 1px dashed #cbd5e1; }
-  .lbl { color: #64748b; flex-shrink: 0; }
-  .val { font-weight: 700; text-align: right; word-break: break-word; min-width: 0; }
+  .row + .row { border-top: 1px solid #94a3b8; }
+  .lbl { color: #000; font-weight: 700; flex-shrink: 0; }
+  .val { color: #000; font-weight: 800; text-align: right; word-break: break-word; min-width: 0; }
   .center { text-align: center; }
   .mono { font-family: ui-monospace, monospace; }
-  .foot { border-top: 1px solid #000; padding: 1mm 1.5mm; text-align: center; font-size: 0.75em; }
-  .company-tag { margin-top: 1.5mm; padding: 1.2mm 2mm; border: 1.5px solid #000; border-radius: 2mm; text-align: center; font-size: .88em; page-break-inside: avoid; }
-  .company-tag .cname { font-weight: 800; font-size: 1.1em; }
-  .company-tag .caddr { margin-top: .3mm; opacity: .85; font-size: .82em; }
-  .company-tag .cmeta { margin-top: .3mm; font-size: .78em; font-family: ui-monospace, monospace; }
+  .foot { border-top: 1.5px solid #000; padding: 1mm 1.5mm; text-align: center; font-size: 0.78em; font-weight: 700; color: #000; }
+  .company-tag { margin-top: 1.5mm; padding: 1.2mm 2mm; border: 1.5px solid #000; border-radius: 2mm; text-align: center; font-size: .88em; page-break-inside: avoid; color: #000; }
+  .company-tag .cname { font-weight: 900; font-size: 1.1em; color: #000; }
+  .company-tag .caddr { margin-top: .3mm; font-weight: 600; font-size: .84em; color: #000; }
+  .company-tag .cmeta { margin-top: .3mm; font-size: .8em; font-weight: 700; font-family: ui-monospace, monospace; color: #000; }
   .sec-title { font-weight: 800; letter-spacing: .08em; border-bottom: 1px solid #000; padding: 1mm 0; margin-top: 1.5mm; }
   table { width: 100%; border-collapse: collapse; }
   th, td { border: 1px solid #000; padding: .8mm 1.2mm; text-align: left; vertical-align: top; }
@@ -161,6 +150,7 @@ const PRINT_STYLE = (size: PrintSize, receipt: boolean) => `
   .qrbox { display: flex; flex-direction: column; align-items: center; gap: .6mm; margin: 1.2mm 0 .5mm 0; }
   .slogan { text-align: center; font-size: .8em; margin-top: 1.5mm; font-style: italic; }
   ${SIZE_CSS[size]}
+  ${size === "thermal58" ? `.head { background: #fff; color: #000; border-bottom: 2px solid #000; } .wm { display: none; }` : ""}
   ${receipt ? `.card { border-radius: 1mm; } .head { background: #fff; color: #000; border-bottom: 2px solid #000; }` : ""}
 `;
 
@@ -327,10 +317,13 @@ export function DigitalCard({ person, receipts, onClose }: DigitalCardProps) {
 
     const html = `<html><head><meta charset="utf-8"><title>${kind === "card" ? "Member Card" : "Member Receipt"} – ${escapeHtml(person.name)}</title>
       <style>${PRINT_STYLE(size, kind === "receipt")}</style></head><body>
-      <div class="company-tag" style="margin-top:0;margin-bottom:1.5mm;">
-        <div class="cname">${escapeHtml(clubName)}</div>
-        ${config.address ? `<div class="caddr">${escapeHtml(config.address)}</div>` : ""}
-        ${config.pan_vat ? `<div class="cmeta">PAN: ${escapeHtml(config.pan_vat)}${config.phone ? ` • ${escapeHtml(config.phone)}` : ""}</div>` : config.phone ? `<div class="cmeta">${escapeHtml(config.phone)}</div>` : ""}
+      <div class="company-tag" style="margin-top:0;margin-bottom:1.5mm;display:flex;align-items:center;justify-content:center;gap:2mm;text-align:left;">
+        ${clubLogoUrl ? `<img src="${escapeHtml(clubLogoUrl)}" alt="" style="width:${size === "thermal58" ? "9mm" : "12mm"};height:${size === "thermal58" ? "9mm" : "12mm"};object-fit:contain;flex-shrink:0;" />` : ""}
+        <div style="min-width:0;text-align:${clubLogoUrl ? "left" : "center"};">
+          <div class="cname">${escapeHtml(clubName)}</div>
+          ${config.address ? `<div class="caddr">${escapeHtml(config.address)}</div>` : ""}
+          ${config.pan_vat ? `<div class="cmeta">PAN: ${escapeHtml(config.pan_vat)}${config.phone ? ` • ${escapeHtml(config.phone)}` : ""}</div>` : config.phone ? `<div class="cmeta">${escapeHtml(config.phone)}</div>` : ""}
+        </div>
       </div>
       <div class="${kind === "card" ? "card" : ""}">
         ${headHtml(person, kind === "receipt")}
@@ -341,20 +334,20 @@ export function DigitalCard({ person, receipts, onClose }: DigitalCardProps) {
           ${receiptBody}
           <div class="qrbox">
             ${qr ? `<img class="qr" src="${qr}" alt="QR" />` : ""}
-            ${bc ? `<div class="bc">${bc}</div><div class="mono" style="font-size:.8em">${escapeHtml(person.card)}</div>` : ""}
-            <div style="font-size:.65em;opacity:.7">QR स्क्यान / बारकोड</div>
+            ${bc ? `<div class="bc">${bc}</div><div class="mono" style="font-size:.85em;font-weight:800;">${escapeHtml(person.card)}</div>` : ""}
+            <div style="font-size:.7em;font-weight:700;">QR स्क्यान / बारकोड</div>
           </div>
         </div>
         <div class="foot">${np(today) || ""} • ${kind === "card" ? `${escapeHtml(clubName)} — Member Card` : "Member Receipt"}</div>
       </div>
-      <div class="card" style="margin-top:1.5mm;padding:1.8mm;background:#f8fafc;">
+      <div class="card" style="margin-top:1.5mm;padding:1.8mm;background:#fff;">
         <div style="display:flex;align-items:center;gap:2mm;text-align:left;">
           <img src="${escapeHtml(sewaLogoUrl)}" alt="Sewa Ma Hajir" style="width:${size === "thermal58" ? "13mm" : size === "sticker" ? "11mm" : "18mm"};height:${size === "thermal58" ? "13mm" : size === "sticker" ? "11mm" : "18mm"};object-fit:contain;border-radius:1.5mm;flex-shrink:0;" />
           <div style="flex:1;min-width:0;">
             <div style="font-weight:900;font-size:.98em;line-height:1.15;">सेवामा हाजिर · SEWA MA HAJIR</div>
-            <div style="font-size:.76em;margin-top:.3mm;font-weight:600;">भरपर्दो मिस्त्री, तपाईंको ढोकामा</div>
-            <div style="font-size:.66em;font-weight:800;margin-top:.3mm;letter-spacing:.02em;opacity:.85;">ELECTRICAL · PLUMBING · REPAIR</div>
-            <div style="margin-top:.8mm;padding-top:.8mm;border-top:1px dashed #94a3b8;font-family:ui-monospace,monospace;font-weight:900;font-size:.86em;">
+            <div style="font-size:.76em;margin-top:.3mm;font-weight:700;">भरपर्दो मिस्त्री, तपाईंको ढोकामा</div>
+            <div style="font-size:.66em;font-weight:800;margin-top:.3mm;letter-spacing:.02em;">ELECTRICAL · PLUMBING · REPAIR</div>
+            <div style="margin-top:.8mm;padding-top:.8mm;border-top:1px solid #000;font-family:ui-monospace,monospace;font-weight:900;font-size:.88em;">
               📞 9815570176, 9700339851
             </div>
           </div>
@@ -408,14 +401,23 @@ export function DigitalCard({ person, receipts, onClose }: DigitalCardProps) {
           style={{ fontFamily: "'Noto Sans', 'Segoe UI', Arial, sans-serif" }}
           className="rounded-2xl shadow-2xl overflow-hidden bg-white"
         >
-          {/* Top Club Banner: Hami Yuwa Club */}
-          <div className="bg-white border-b px-5 py-2.5 text-center">
-            <div className="text-sm font-black text-neutral-900">
-              {config.entity_name || "हामी युवा क्लब"}
-            </div>
-            {config.address && (
-              <div className="text-[11px] text-neutral-500">{config.address}</div>
+          {/* Top Club Banner: Hami Yuwa Club (with compact visible logo) */}
+          <div className="bg-white border-b px-5 py-2.5 flex items-center justify-center gap-3 text-left">
+            {config.logo_url && (
+              <img
+                src={config.logo_url}
+                alt={config.entity_name || "हामी युवा क्लब"}
+                className="h-9 w-9 object-contain shrink-0"
+              />
             )}
+            <div className="min-w-0">
+              <div className="text-sm font-black text-neutral-900">
+                {config.entity_name || "हामी युवा क्लब"}
+              </div>
+              {config.address && (
+                <div className="text-[11px] text-neutral-600">{config.address}</div>
+              )}
+            </div>
           </div>
 
           {/* Header */}
