@@ -682,10 +682,14 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (!ready || !signedIn || !userId) return;
     void getAppConfigFn()
       .then((row) => {
-        if (row) {
-          saveStoredConfig(row as any);
+        if (row && typeof row === "object") {
+          const cleanRow: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(row as Record<string, unknown>)) {
+            if (v !== null && v !== undefined) cleanRow[k] = v;
+          }
+          saveStoredConfig(cleanRow as any);
           // The configured BS financial year drives the selected fiscal year everywhere.
-          const configRow = row as { fiscal_year_start?: string };
+          const configRow = cleanRow as { fiscal_year_start?: string };
           const fyStart = configRow.fiscal_year_start
             ? fiscalYear(configRow.fiscal_year_start)
             : null;

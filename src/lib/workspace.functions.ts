@@ -2791,7 +2791,10 @@ export const saveAppConfiguration = createServerFn({ method: "POST" })
       .select(`id,${KEY_COLS.join(",")}`)
       .limit(1);
     const hasKeys = !probe.error;
-    const missingCol = (msg: string) => /Could not find the '([^']+)' column/.exec(msg || "")?.[1];
+    const missingCol = (msg: string) => {
+      const m = /Could not find the '([^']+)' column|column "([^"]+)" of relation/i.exec(msg || "");
+      return m?.[1] || m?.[2];
+    };
     const payload: Record<string, unknown> = {
       ...data,
       owner_id: context.userId,
@@ -2805,7 +2808,7 @@ export const saveAppConfiguration = createServerFn({ method: "POST" })
         .select("*")
         .single();
     let res = await send(payload);
-    for (let i = 0; res.error && i < 5; i++) {
+    for (let i = 0; res.error && i < 20; i++) {
       const col = missingCol(res.error.message);
       if (!col || !(col in payload)) break;
       delete payload[col];

@@ -550,12 +550,12 @@ function SettingsPage() {
     setSaving(true);
     setProfileSuccessMessage(null);
     try {
-      saveStoredConfig(PROFILE_FIELDS);
-      await saveAppConfigFn({ data: PROFILE_FIELDS });
-      setProfileSuccessMessage("संस्था तथा लोगो प्रोफाइल सफलतापूर्वक सुरक्षित गरियो ✓");
+      const saved = await saveAppConfigFn({ data: PROFILE_FIELDS });
+      saveStoredConfig({ ...PROFILE_FIELDS, ...(saved && typeof saved === "object" ? saved : {}) });
+      setProfileSuccessMessage("संस्था तथा लोगो प्रोफाइल क्लाउड (Cloud) मा सुरक्षित गरियो ✓");
       setTimeout(() => setProfileSuccessMessage(null), 4000);
     } catch (err: unknown) {
-      alert("कन्फिगरेसन सुरक्षित गर्न सकिएन: " + (err instanceof Error ? err.message : String(err)));
+      alert("क्लाउडमा सुरक्षित गर्न सकिएन: " + (err instanceof Error ? err.message : String(err)));
     } finally {
       setSaving(false);
     }
