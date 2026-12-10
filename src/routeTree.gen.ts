@@ -25,6 +25,7 @@ import { Route as MastersRouteImport } from './routes/masters'
 import { Route as MembersRouteImport } from './routes/members'
 import { Route as MinutesRouteImport } from './routes/minutes'
 import { Route as PlansRouteImport } from './routes/plans'
+import { Route as PurchaseRequisitionRouteImport } from './routes/purchase-requisition'
 import { Route as ReceiptsRouteImport } from './routes/receipts'
 import { Route as ReceiptsPaymentsRouteImport } from './routes/receipts-payments'
 import { Route as ReportsRouteImport } from './routes/reports'
@@ -114,6 +115,11 @@ const PlansRoute = PlansRouteImport.update({
   path: '/plans',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PurchaseRequisitionRoute = PurchaseRequisitionRouteImport.update({
+  id: '/purchase-requisition',
+  path: '/purchase-requisition',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ReceiptsRoute = ReceiptsRouteImport.update({
   id: '/receipts',
   path: '/receipts',
@@ -172,6 +178,7 @@ export interface FileRoutesByFullPath {
   '/members': typeof MembersRoute
   '/minutes': typeof MinutesRoute
   '/plans': typeof PlansRoute
+  '/purchase-requisition': typeof PurchaseRequisitionRoute
   '/receipts': typeof ReceiptsRoute
   '/receipts-payments': typeof ReceiptsPaymentsRoute
   '/reports': typeof ReportsRoute
@@ -198,6 +205,7 @@ export interface FileRoutesByTo {
   '/members': typeof MembersRoute
   '/minutes': typeof MinutesRoute
   '/plans': typeof PlansRoute
+  '/purchase-requisition': typeof PurchaseRequisitionRoute
   '/receipts': typeof ReceiptsRoute
   '/receipts-payments': typeof ReceiptsPaymentsRoute
   '/reports': typeof ReportsRoute
@@ -225,6 +233,7 @@ export interface FileRoutesById {
   '/members': typeof MembersRoute
   '/minutes': typeof MinutesRoute
   '/plans': typeof PlansRoute
+  '/purchase-requisition': typeof PurchaseRequisitionRoute
   '/receipts': typeof ReceiptsRoute
   '/receipts-payments': typeof ReceiptsPaymentsRoute
   '/reports': typeof ReportsRoute
@@ -253,6 +262,7 @@ export interface FileRouteTypes {
     | '/members'
     | '/minutes'
     | '/plans'
+    | '/purchase-requisition'
     | '/receipts'
     | '/receipts-payments'
     | '/reports'
@@ -279,6 +289,7 @@ export interface FileRouteTypes {
     | '/members'
     | '/minutes'
     | '/plans'
+    | '/purchase-requisition'
     | '/receipts'
     | '/receipts-payments'
     | '/reports'
@@ -305,6 +316,7 @@ export interface FileRouteTypes {
     | '/members'
     | '/minutes'
     | '/plans'
+    | '/purchase-requisition'
     | '/receipts'
     | '/receipts-payments'
     | '/reports'
@@ -332,6 +344,7 @@ export interface RootRouteChildren {
   MembersRoute: typeof MembersRoute
   MinutesRoute: typeof MinutesRoute
   PlansRoute: typeof PlansRoute
+  PurchaseRequisitionRoute: typeof PurchaseRequisitionRoute
   ReceiptsRoute: typeof ReceiptsRoute
   ReceiptsPaymentsRoute: typeof ReceiptsPaymentsRoute
   ReportsRoute: typeof ReportsRoute
@@ -456,6 +469,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlansRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/purchase-requisition': {
+      id: '/purchase-requisition'
+      path: '/purchase-requisition'
+      fullPath: '/purchase-requisition'
+      preLoaderRoute: typeof PurchaseRequisitionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/receipts': {
       id: '/receipts'
       path: '/receipts'
@@ -532,6 +552,7 @@ const rootRouteChildren: RootRouteChildren = {
   MembersRoute: MembersRoute,
   MinutesRoute: MinutesRoute,
   PlansRoute: PlansRoute,
+  PurchaseRequisitionRoute: PurchaseRequisitionRoute,
   ReceiptsRoute: ReceiptsRoute,
   ReceiptsPaymentsRoute: ReceiptsPaymentsRoute,
   ReportsRoute: ReportsRoute,

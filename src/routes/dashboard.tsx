@@ -19,6 +19,9 @@ import {
   type RPAccount,
   type ClubEvent,
   type EventMinutes,
+  type PurchaseRequisition,
+  type PurchaseRequisitionStatus,
+  PURCHASE_REQUISITION_STATUS_LABELS,
 } from "@/lib/receipt-rules";
 import { BSDatePicker } from "@/components/bs-date-picker";
 import { SearchSelect } from "@/components/search-select";
@@ -39,15 +42,43 @@ import {
   Banknote,
   Building2,
   Calendar,
+  Clock,
   Landmark,
   RotateCw,
+  ClipboardList,
+  XCircle,
+  PauseCircle,
+  ShoppingCart,
 } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { DashboardAIChatbot } from "@/components/dashboard-ai-chatbot";
 import { DashboardLiveMap } from "@/components/dashboard-live-map";
 import { SummaryTable } from "@/components/summary-table";
 import { useServerFn } from "@tanstack/react-start";
 import { useQuery } from "@tanstack/react-query";
-import { getExpensesData, getRpData, getEventsData, getMinutesData } from "@/lib/workspace.functions";
+import {
+  getExpensesData,
+  getRpData,
+  getEventsData,
+  getMinutesData,
+  getPurchaseRequisitions,
+  reviewPurchaseRequisition,
+} from "@/lib/workspace.functions";
 import {
   ResponsiveContainer,
   BarChart,
@@ -88,7 +119,8 @@ export const Route = createFileRoute("/dashboard")({
 const PIE_COLORS = ["#10b981", "#3b82f6", "#f59e0b", "#8b5cf6", "#ec4899", "#06b6d4"];
 
 function Dashboard() {
-  const { query, ward, year, setYear, userId, signedIn } = useWorkspace();
+  const { query, ward, year, setYear, userId, signedIn, isAdmin, activeEmployeeId, userEmail } =
+    useWorkspace();
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [tole, setTole] = useState("");
@@ -140,6 +172,22 @@ function Dashboard() {
     refetchOnMount: "always",
     refetchOnWindowFocus: true,
   });
+
+  // Purchase requisitions — visible on the dashboard so admin can review them.
+  const fetchRequisitionsFn = useServerFn(getPurchaseRequisitions);
+  const reviewRequisitionFn = useServerFn(reviewPurchaseRequisition);
+  const requisitionsQuery = useQuery({
+    queryKey: ["purchase_requisitions", userId],
+    queryFn: () => fetchRequisitionsFn(),
+    enabled: Boolean(signedIn && userId),
+    staleTime: 0,
+    refetchOnMount: "always",
+    refetchOnWindowFocus: true,
+  });
+  const [reviewReq, setReviewReq] = useState<PurchaseRequisition | null>(null);
+  const [reviewReqStatus, setReviewReqStatus] = useState<PurchaseRequisitionStatus>("approved");
+  const [reviewReqRemarks, setReviewReqRemarks] = useState("");
+  const [reviewReqBusy, setReviewReqBusy] = useState(false);
   const clubEvents: ClubEvent[] = useMemo(() => eventsQuery.data?.events ?? [], [eventsQuery.data]);
   const minutesList: EventMinutes[] = useMemo(
     () => minutesQuery.data?.minutes ?? [],
@@ -177,6 +225,62 @@ function Dashboard() {
       </span>
     );
   };
+
+  const allRequisitions: PurchaseRequisition[] = useMemo(
+    () => requisitionsQuery.data ?? [],
+    [requisitionsQuery.data],
+  );
+  const visibleRequisitions = useMemo(() => {
+    const scoped = activeEmployeeId
+      ? allRequisitions.filter((r) => r.requester_employee_id === activeEmployeeId)
+      : allRequisitions;
+    return [...scoped].sort((a, b) => {
+      const pa = a.status === "pending" ? 0 : 1;
+      const pb = b.status === "pending" ? 0 : 1;
+      if (pa !== pb) return pa - pb;
+      return String(b.created_at ?? "").localeCompare(String(a.created_at ?? ""));
+    });
+  }, [allRequisitions, activeEmployeeId]);
+  const requisitionCounts = useMemo(() => {
+    const counts: Record<PurchaseRequisitionStatus, number> = {
+      pending: 0,
+      approved: 0,
+      rejected: 0,
+      on_hold: 0,
+    };
+    visibleRequisitions.forEach((r) => {
+      if (counts[r.status] !== undefined) counts[r.status] += 1;
+    });
+    return counts;
+  }, [visibleRequisitions]);
+
+  function openRequisitionReview(r: PurchaseRequisition, status: PurchaseRequisitionStatus) {
+    setReviewReq(r);
+    setReviewReqStatus(status);
+    setReviewReqRemarks(r.admin_remarks ?? "");
+  }
+
+  async function submitRequisitionReview() {
+    if (!reviewReq?.id) return;
+    setReviewReqBusy(true);
+    try {
+      await reviewRequisitionFn({
+        data: {
+          id: reviewReq.id,
+          status: reviewReqStatus,
+          admin_remarks: reviewReqRemarks.trim(),
+          reviewed_by: userEmail || "Admin",
+        },
+      });
+      setReviewReq(null);
+      void requisitionsQuery.refetch();
+    } catch (e) {
+      alert((e as Error)?.message || "समीक्षा सुरक्षित गर्न सकिएन।");
+    } finally {
+      setReviewReqBusy(false);
+    }
+  }
+
   const rpAccounts: RPAccount[] = useMemo(
     () => (rpQuery.data as { accounts?: RPAccount[] } | undefined)?.accounts ?? [],
     [rpQuery.data],
@@ -220,7 +324,8 @@ function Dashboard() {
     void rpQuery.refetch();
     void eventsQuery.refetch();
     void minutesQuery.refetch();
-  }, [query, expensesQuery, rpQuery, eventsQuery, minutesQuery]);
+    void requisitionsQuery.refetch();
+  }, [query, expensesQuery, rpQuery, eventsQuery, minutesQuery, requisitionsQuery]);
 
   const toles = useMemo(
     () => [...new Set(yearReceipts.map((r) => r.tole).filter(Boolean))].sort(),
@@ -737,6 +842,154 @@ function Dashboard() {
         </div>
       </div>
 
+      {/* ─── PURCHASE REQUISITIONS (admin review from dashboard) ─── */}
+      {signedIn && userId && (
+        <div className="mt-6 rounded-xl border bg-card p-5 shadow-xs">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+            <div>
+              <h3 className="flex items-center gap-2 text-sm font-extrabold text-foreground">
+                <ClipboardList className="size-4 text-primary" />
+                खरिद माग (Purchase Requisitions)
+              </h3>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                {isAdmin
+                  ? "कर्मचारीले पेश गरेका खरिद माग — स्वीकृत, अस्वीकृत वा होल्ड गर्नुहोस्।"
+                  : "तपाईंले पेश गर्नुभएका खरिद माग र प्रशासकीय निर्णय।"}
+              </p>
+            </div>
+            <Button variant="outline" size="sm" asChild className="text-xs font-semibold">
+              <Link to="/purchase-requisition">नयाँ माग / सबै हेर्नुहोस् &rarr;</Link>
+            </Button>
+          </div>
+
+          <div className="mb-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="rounded-lg border bg-warning/5 p-2.5">
+              <div className="flex items-center gap-1 text-[10px] font-semibold text-warning">
+                <Clock className="size-3" /> समीक्षा बाँकी
+              </div>
+              <div className="text-lg font-black text-foreground">
+                {np(requisitionCounts.pending)}
+              </div>
+            </div>
+            <div className="rounded-lg border bg-success/5 p-2.5">
+              <div className="flex items-center gap-1 text-[10px] font-semibold text-success">
+                <ShoppingCart className="size-3" /> स्वीकृत
+              </div>
+              <div className="text-lg font-black text-success">
+                {np(requisitionCounts.approved)}
+              </div>
+            </div>
+            <div className="rounded-lg border bg-info/5 p-2.5">
+              <div className="flex items-center gap-1 text-[10px] font-semibold text-info">
+                <PauseCircle className="size-3" /> होल्डमा
+              </div>
+              <div className="text-lg font-black text-info">{np(requisitionCounts.on_hold)}</div>
+            </div>
+            <div className="rounded-lg border bg-destructive/5 p-2.5">
+              <div className="flex items-center gap-1 text-[10px] font-semibold text-destructive">
+                <XCircle className="size-3" /> अस्वीकृत
+              </div>
+              <div className="text-lg font-black text-destructive">
+                {np(requisitionCounts.rejected)}
+              </div>
+            </div>
+          </div>
+
+          {requisitionsQuery.isLoading ? (
+            <p className="py-4 text-center text-xs text-muted-foreground">लोड हुँदैछ…</p>
+          ) : visibleRequisitions.length === 0 ? (
+            <p className="py-4 text-center text-xs text-muted-foreground">
+              कुनै खरिद माग दर्ता छैन।
+            </p>
+          ) : (
+            <div className="overflow-x-auto rounded-lg border">
+              <table className="w-full text-left text-xs">
+                <thead className="border-b bg-muted/40 font-bold text-foreground">
+                  <tr>
+                    {[
+                      "मिति",
+                      "खरिद मागको नाम",
+                      "परिमाण",
+                      "माग कर्ता",
+                      "स्थिति",
+                      "प्रशासकीय कैफियत",
+                    ].map((t) => (
+                      <th key={t} className="px-3 py-2 whitespace-nowrap">
+                        {t}
+                      </th>
+                    ))}
+                    {isAdmin && <th className="px-3 py-2 text-center">कार्य</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {visibleRequisitions.slice(0, 8).map((r) => (
+                    <tr key={r.id} className="hover:bg-accent/40 align-top">
+                      <td className="px-3 py-2 font-mono whitespace-nowrap">{np(r.date_bs)}</td>
+                      <td className="px-3 py-2 font-bold text-foreground">{r.title}</td>
+                      <td className="px-3 py-2 font-mono whitespace-nowrap">
+                        {np(r.quantity ?? 0)} {r.uom}
+                      </td>
+                      <td className="px-3 py-2 text-muted-foreground">{r.requester_name || "—"}</td>
+                      <td className="px-3 py-2">
+                        <span
+                          className={`inline-flex rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                            r.status === "approved"
+                              ? "bg-success/15 text-success"
+                              : r.status === "rejected"
+                                ? "bg-destructive/15 text-destructive"
+                                : r.status === "on_hold"
+                                  ? "bg-info/15 text-info"
+                                  : "bg-warning/15 text-warning"
+                          }`}
+                        >
+                          {PURCHASE_REQUISITION_STATUS_LABELS[r.status]?.np ?? r.status}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 max-w-[220px] whitespace-pre-wrap text-muted-foreground">
+                        {r.admin_remarks || "—"}
+                      </td>
+                      {isAdmin && (
+                        <td className="px-3 py-2">
+                          <div className="flex items-center justify-center gap-1">
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="text-success hover:text-success"
+                              title="खरिदको लागि स्वीकृत"
+                              onClick={() => openRequisitionReview(r, "approved")}
+                            >
+                              <CheckCircle2 className="size-4" />
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="text-info hover:text-info"
+                              title="होल्डमा राख्नु"
+                              onClick={() => openRequisitionReview(r, "on_hold")}
+                            >
+                              <PauseCircle className="size-4" />
+                            </Button>
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="text-destructive hover:text-destructive"
+                              title="अस्वीकृत"
+                              onClick={() => openRequisitionReview(r, "rejected")}
+                            >
+                              <XCircle className="size-4" />
+                            </Button>
+                          </div>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* ─── RECENT PROGRAMMES & MEETINGS ─── */}
       {signedIn && userId && (
         <div className="mt-6 grid gap-4 lg:grid-cols-2">
@@ -1252,6 +1505,59 @@ function Dashboard() {
           </tbody>
         </table>
       </div>
+
+      {/* Purchase requisition review dialog */}
+      <Dialog open={Boolean(reviewReq)} onOpenChange={(open) => !open && setReviewReq(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>खरिद माग समीक्षा</DialogTitle>
+            <DialogDescription>
+              {reviewReq?.title} — {reviewReq?.requester_name || "—"}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4 py-2">
+            <div className="grid gap-1.5">
+              <Label>निर्णय</Label>
+              <Select
+                value={reviewReqStatus}
+                onValueChange={(v) => setReviewReqStatus(v as PurchaseRequisitionStatus)}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="approved">खरिदको लागि स्वीकृत (Approve)</SelectItem>
+                  <SelectItem value="on_hold">होल्डमा राख्नु (Keep on hold)</SelectItem>
+                  <SelectItem value="rejected">अस्वीकृत (Reject)</SelectItem>
+                  <SelectItem value="pending">समीक्षा बाँकी</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="grid gap-1.5">
+              <Label>प्रशासकीय कैफियत (Remarks)</Label>
+              <Textarea
+                value={reviewReqRemarks}
+                onChange={(e) => setReviewReqRemarks(e.target.value)}
+                placeholder="निर्णयको कारण / निर्देशन"
+                rows={3}
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button variant="outline" onClick={() => setReviewReq(null)} disabled={reviewReqBusy}>
+                रद्द
+              </Button>
+              <Button onClick={submitRequisitionReview} disabled={reviewReqBusy} className="gap-2">
+                {reviewReqBusy ? (
+                  <RotateCw className="h-4 w-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4" />
+                )}
+                सुरक्षित गर्नुहोस्
+              </Button>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
     </WorkspacePage>
   );
 }

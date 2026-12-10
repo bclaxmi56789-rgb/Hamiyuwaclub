@@ -44,6 +44,7 @@ import {
   Fingerprint,
   QrCode,
   MessageSquare,
+  ClipboardList,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -244,6 +245,12 @@ const menuGroups = [
         icon: Wallet,
       },
       { to: "/expenses", label: "Expenses", nplabel: "खर्च प्रविष्टि", icon: ReceiptText },
+      {
+        to: "/purchase-requisition",
+        label: "Purchase Requisition",
+        nplabel: "खरिद माग",
+        icon: ClipboardList,
+      },
       { to: "/assets", label: "Theli & Stock", nplabel: "थेली स्टक तथा लेजर", icon: Package },
     ],
   },
@@ -496,10 +503,25 @@ export function AppShell({ children }: { children: ReactNode }) {
         // After unlock, navigate employee to their first permitted page
         // so they never land on a page they have no_access to (e.g. "/" → New Receipt)
         const ALL_ROUTES = [
-          "/dashboard", "/trip-driver", "/collection-map", "/",
-          "/receipts", "/receipts-payments", "/expenses", "/assets",
-          "/masters", "/members", "/attendance", "/plans", "/vendors", "/items",
-          "/reports", "/minutes", "/events", "/chat",
+          "/dashboard",
+          "/trip-driver",
+          "/collection-map",
+          "/",
+          "/receipts",
+          "/receipts-payments",
+          "/expenses",
+          "/purchase-requisition",
+          "/assets",
+          "/masters",
+          "/members",
+          "/attendance",
+          "/plans",
+          "/vendors",
+          "/items",
+          "/reports",
+          "/minutes",
+          "/events",
+          "/chat",
         ];
         let cachedPerms: EmployeePermission[] = [];
         try {

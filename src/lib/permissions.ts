@@ -133,6 +133,13 @@ export const APP_NAV_PAGES: AppNavPage[] = [
     description: "दैनिक खर्च, बिल भौचर र भुक्तानी",
   },
   {
+    path: "/purchase-requisition",
+    label: "Purchase Requisition",
+    nepaliLabel: "खरिद माग (Purchase Requisition)",
+    category: "FINANCE & ACCOUNTING",
+    description: "कर्मचारीले खरिद माग पेश गर्ने र प्रशासकले स्वीकृत/अस्वीकृत/होल्ड गर्ने",
+  },
+  {
     path: "/assets",
     label: "Theli Stock & Ledger",
     nepaliLabel: "थेली स्टक तथा लेजर",
@@ -206,6 +213,7 @@ export function getPageAccessLevel(
   );
   if (perm) return perm.access_level;
   if (path === "/chat" || path === "/attendance") return "full_access"; // Team Chat & Individual Attendance are available to all staff by default unless restricted
+  if (path === "/purchase-requisition") return "full_access"; // Every staff member can raise a purchase requisition unless restricted
   return "no_access"; // Strict mode: unconfigured pages default to no_access
 }
 

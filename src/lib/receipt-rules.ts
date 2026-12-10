@@ -1363,6 +1363,57 @@ export type FixedAssetMaster = {
   updated_at?: string;
 };
 
+// ─────────────────────────────────────────────
+// Purchase Requisitions (खरिद माग)
+// ─────────────────────────────────────────────
+
+/** Review states a purchase requisition can be in. */
+export type PurchaseRequisitionStatus = "pending" | "approved" | "rejected" | "on_hold";
+
+export const PURCHASE_REQUISITION_STATUSES: PurchaseRequisitionStatus[] = [
+  "pending",
+  "approved",
+  "rejected",
+  "on_hold",
+];
+
+/** Human-readable labels (Nepali + English) for each review state. */
+export const PURCHASE_REQUISITION_STATUS_LABELS: Record<
+  PurchaseRequisitionStatus,
+  { np: string; en: string }
+> = {
+  pending: { np: "पेश भएको (समीक्षा बाँकी)", en: "Pending" },
+  approved: { np: "खरिदको लागि स्वीकृत", en: "Approved for purchase" },
+  rejected: { np: "अस्वीकृत", en: "Rejected" },
+  on_hold: { np: "होल्डमा", en: "On hold" },
+};
+
+/** A single purchase requisition raised by a staff user. */
+export type PurchaseRequisition = {
+  id?: string;
+  owner_id?: string;
+  /** Employee who raised it (empty when the admin raises it). */
+  requester_employee_id?: string;
+  requester_name?: string;
+  /** BS date of the requisition. */
+  date_bs: string;
+  /** Name / title of the item required. */
+  title: string;
+  quantity: number;
+  uom: string;
+  reason: string;
+  place: string;
+  remarks?: string;
+  approving_authority: string;
+  status: PurchaseRequisitionStatus;
+  /** Remarks recorded by the admin while reviewing. */
+  admin_remarks?: string;
+  reviewed_by?: string;
+  reviewed_at?: string;
+  created_at?: string;
+  updated_at?: string;
+};
+
 /** Standard Item Master Parent Categories */
 export const ITEM_PARENTS = [
   "सफाई तथा फोहोरमैला सामाग्री (Cleaning & Waste)",

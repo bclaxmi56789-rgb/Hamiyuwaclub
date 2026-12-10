@@ -25,6 +25,7 @@ import {
   type ExpenseRecord,
   type ItemMaster,
   type FixedAssetMaster,
+  type PurchaseRequisition,
   type RPTxnType,
   type TheliLog,
   type TheliRangeEntry,
@@ -2592,6 +2593,125 @@ export const deleteExpenseRecord = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const res = await context.supabase
       .from("expense_records")
+      .delete()
+      .eq("id", data.id)
+      .eq("owner_id", context.userId);
+    if (res.error) throw new Error(res.error.message);
+    return true;
+  });
+
+// ═══════════════════════════════════════════════════════════
+// PURCHASE REQUISITIONS (खरिद माग)
+// ═══════════════════════════════════════════════════════════
+
+export const getPurchaseRequisitions = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    try {
+      const res = await context.supabase
+        .from("purchase_requisitions")
+        .select("*")
+        .eq("owner_id", context.userId)
+        .order("created_at", { ascending: false });
+      if (res.error) throw new Error(res.error.message);
+      return res.data as PurchaseRequisition[];
+    } catch {
+      // Table not migrated yet — treated as empty.
+      return [] as PurchaseRequisition[];
+    }
+  });
+
+export const savePurchaseRequisition = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    z.object({
+      id: z.string().optional(),
+      requester_employee_id: z.string().optional().default(""),
+      requester_name: z.string().optional().default(""),
+      date_bs: z.string().trim().min(1, "मिति आवश्यक छ।"),
+      title: z.string().trim().min(1, "खरिद मागको नाम आवश्यक छ।"),
+      quantity: z.number().min(0, "परिमाण ऋणात्मक हुन सक्दैन।"),
+      uom: z.string().trim().min(1, "इकाई (UOM) आवश्यक छ।"),
+      reason: z.string().trim().min(1, "मागको कारण आवश्यक छ।"),
+      place: z.string().trim().min(1, "मागको स्थान आवश्यक छ।"),
+      remarks: z.string().optional().default(""),
+      approving_authority: z.string().trim().min(1, "स्वीकृत गर्ने अधिकारी आवश्यक छ।"),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    const payload = {
+      requester_employee_id: data.requester_employee_id ?? "",
+      requester_name: data.requester_name ?? "",
+      date_bs: data.date_bs,
+      title: data.title,
+      quantity: data.quantity,
+      uom: data.uom,
+      reason: data.reason,
+      place: data.place,
+      remarks: data.remarks ?? "",
+      approving_authority: data.approving_authority,
+      // A fresh submission always re-enters the review queue.
+      status: "pending" as const,
+      admin_remarks: "",
+      reviewed_by: "",
+      reviewed_at: null,
+      updated_at: new Date().toISOString(),
+    };
+    if (data.id && !data.id.startsWith("local-")) {
+      const res = await context.supabase
+        .from("purchase_requisitions")
+        .update(payload)
+        .eq("id", data.id)
+        .eq("owner_id", context.userId)
+        .select("*")
+        .single();
+      if (res.error) throw new Error(res.error.message);
+      return res.data as PurchaseRequisition;
+    }
+    const newId = `preq-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6)}`;
+    const res = await context.supabase
+      .from("purchase_requisitions")
+      .insert({ id: newId, owner_id: context.userId, ...payload })
+      .select("*")
+      .single();
+    if (res.error) throw new Error(res.error.message);
+    return res.data as PurchaseRequisition;
+  });
+
+export const reviewPurchaseRequisition = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    z.object({
+      id: z.string(),
+      status: z.enum(["pending", "approved", "rejected", "on_hold"]),
+      admin_remarks: z.string().optional().default(""),
+      reviewed_by: z.string().optional().default(""),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    const res = await context.supabase
+      .from("purchase_requisitions")
+      .update({
+        status: data.status,
+        admin_remarks: data.admin_remarks ?? "",
+        reviewed_by: data.reviewed_by ?? "",
+        reviewed_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", data.id)
+      .eq("owner_id", context.userId)
+      .select("*")
+      .single();
+    if (res.error) throw new Error(res.error.message);
+    return res.data as PurchaseRequisition;
+  });
+
+export const deletePurchaseRequisition = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(z.object({ id: z.string() }))
+  .handler(async ({ data, context }) => {
+    const res = await context.supabase
+      .from("purchase_requisitions")
       .delete()
       .eq("id", data.id)
       .eq("owner_id", context.userId);
