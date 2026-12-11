@@ -47,6 +47,10 @@ import {
   Navigation,
   Building2,
   Copy,
+  Table,
+  LayoutGrid,
+  Grid3x3,
+  List,
 } from "lucide-react";
 import { LocationMap } from "@/components/location-map";
 import { PhotoLightbox } from "@/components/photo-lightbox";
@@ -179,194 +183,264 @@ function openIrdPanSearch(pan: string, onCopied?: (msg: string) => void) {
   }
 }
 
-function BusinessPanCard({
+function PersonPhoto({
+  value,
+  name,
+  className = "size-10",
+  onClick,
+}: {
+  value: string;
+  name: string;
+  className?: string;
+  onClick?: () => void;
+}) {
+  const src = useLocalityPhotoSrc(value || "");
+  const base = `${className} shrink-0 overflow-hidden rounded-lg border bg-muted/50 flex items-center justify-center text-muted-foreground`;
+  const inner = src ? (
+    <img src={src} alt={name} loading="lazy" className="size-full object-cover" />
+  ) : (
+    <Building2 className="size-5" />
+  );
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className={`${base} hover:opacity-90 transition-opacity`}
+        title="फोटो र विवरण हेर्नुहोस्"
+      >
+        {inner}
+      </button>
+    );
+  }
+  return (
+    <div className={base} title={name}>
+      {inner}
+    </div>
+  );
+}
+
+function PersonTile({
   person,
   dueInfo,
-  onViewDetails,
-  onViewMap,
-  onViewCard,
+  variant,
+  plans,
+  onDetails,
+  onMap,
+  onCard,
   onEdit,
-  onIrdSearch,
+  onDelete,
 }: {
   person: Person;
   dueInfo: { months: DueMonth[]; total: number } | undefined;
-  onViewDetails: () => void;
-  onViewMap: () => void;
-  onViewCard: () => void;
+  variant: "box" | "grid" | "list";
+  plans: PlanItem[];
+  onDetails: () => void;
+  onMap: () => void;
+  onCard: () => void;
   onEdit: () => void;
-  onIrdSearch: (pan: string) => void;
+  onDelete: () => void;
 }) {
-  const photoSrc = useLocalityPhotoSrc(person.locality_photo || "");
   const hasGps = typeof person.latitude === "number" && typeof person.longitude === "number";
-  const planNames =
-    (person.plans ?? []).map((sp) => sp.name).join(", ") || person.plan || "";
+  const planLabel = (person.plans ?? []).map((sp) => sp.name).join(", ") || person.plan || "—";
+  const rate = getCustomerTotalRate(person, plans);
+  const hasDue = Boolean(dueInfo && dueInfo.months.length > 0);
+  const dueText = hasDue
+    ? `बाँकी: रु. ${dueInfo!.total.toLocaleString("en-IN")} (${dueInfo!.months.length} महिना)`
+    : "✓ चुक्ता";
 
-  return (
-    <div className="rounded-xl border bg-card shadow-sm overflow-hidden flex flex-col justify-between">
-      <div className="p-4 space-y-3">
-        {/* Top: Photo + Name + Card */}
-        <div className="flex items-start gap-3">
-          {photoSrc ? (
-            <button
-              type="button"
-              onClick={onViewDetails}
-              className="size-16 shrink-0 rounded-lg overflow-hidden border bg-muted hover:opacity-90 transition-opacity"
-              title="फोटो र विवरण हेर्नुहोस्"
+  if (variant === "list") {
+    return (
+      <div className="flex items-center gap-3 rounded-lg border bg-card p-2.5 transition-colors hover:bg-accent/40">
+        <PersonPhoto
+          value={person.locality_photo || ""}
+          name={person.name}
+          className="size-12 rounded-md"
+          onClick={onDetails}
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="font-mono text-[10px] font-black bg-primary/10 text-primary px-1.5 py-0.5 rounded">
+              #{person.card}
+            </span>
+            <span className="font-bold text-sm truncate">{person.name}</span>
+            {natureEmoji(person.nature) && (
+              <span title={person.nature} aria-label={person.nature}>
+                {natureEmoji(person.nature)}
+              </span>
+            )}
+            {person.pan && (
+              <span className="inline-block rounded bg-amber-50 dark:bg-amber-950/30 border border-amber-500/30 px-1.5 py-0.2 font-mono text-[10px] font-bold text-amber-800 dark:text-amber-200">
+                PAN {person.pan}
+              </span>
+            )}
+          </div>
+          <div className="text-[11px] text-muted-foreground truncate">
+            वडा {person.ward} · {person.municipality || person.district || "—"} ·{" "}
+            {person.tole || person.full_address || "—"}
+          </div>
+          <div className="text-[11px] text-muted-foreground truncate">
+            {planLabel}
+            {rate > 0 && ` · रु. ${rate.toLocaleString("en-IN")}/महिना`}
+          </div>
+        </div>
+        <div className="hidden sm:flex flex-col items-end gap-0.5 shrink-0">
+          {person.phone && (
+            <a
+              href={`tel:${person.phone}`}
+              className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400"
             >
-              <img src={photoSrc} alt={person.name} className="size-full object-cover" />
-            </button>
-          ) : (
-            <div className="size-16 shrink-0 rounded-lg border bg-muted/50 flex items-center justify-center text-muted-foreground">
-              <Building2 className="size-7" />
-            </div>
+              📞 {person.phone}
+            </a>
           )}
+          <span className={`text-[10px] font-bold ${hasDue ? "text-warning" : "text-success"}`}>
+            {dueText}
+          </span>
+        </div>
+        <div className="flex items-center gap-0.5 shrink-0">
+          {person.phone && (
+            <Button asChild size="icon" variant="ghost" className="size-8" title="फोन गर्नुहोस्">
+              <a href={`tel:${person.phone}`}>
+                <Phone className="size-4 text-success" />
+              </a>
+            </Button>
+          )}
+          {hasGps && (
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-8"
+              onClick={onMap}
+              title="नक्सामा हेर्नुहोस्"
+            >
+              <MapPin className="size-4 text-success" />
+            </Button>
+          )}
+          <Button size="icon" variant="ghost" className="size-8" onClick={onEdit} title="सम्पादन">
+            <Edit2 className="size-4" />
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  const isGrid = variant === "grid";
+  return (
+    <div className="flex flex-col justify-between overflow-hidden rounded-xl border bg-card shadow-sm transition-shadow hover:shadow-md">
+      <div className={isGrid ? "space-y-2 p-2.5" : "space-y-3 p-3.5"}>
+        <div className="flex items-center gap-2.5">
+          <PersonPhoto
+            value={person.locality_photo || ""}
+            name={person.name}
+            className={isGrid ? "size-12" : "size-16"}
+            onClick={onDetails}
+          />
           <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="font-mono text-[11px] font-black bg-primary/10 text-primary px-1.5 py-0.5 rounded">
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="font-mono text-[10px] font-black bg-primary/10 text-primary px-1.5 py-0.5 rounded">
                 #{person.card}
               </span>
               {person.nature && (
-                <span className="text-xs font-semibold text-muted-foreground truncate">
+                <span className="truncate text-[10px] font-semibold text-muted-foreground">
                   {natureEmoji(person.nature)} {person.nature}
                 </span>
               )}
             </div>
-            <h3 className="font-extrabold text-sm text-foreground mt-1 truncate" title={person.name}>
+            <h3
+              className={`mt-0.5 truncate font-extrabold text-foreground ${isGrid ? "text-xs" : "text-sm"}`}
+              title={person.name}
+            >
               {person.name}
             </h3>
-            <div className="text-xs text-muted-foreground truncate">
-              वडा {person.ward} · {person.tole}
-              {person.municipality ? `, ${person.municipality}` : ""}
+            <div className="truncate text-[11px] text-muted-foreground">
+              वडा {person.ward} · {person.tole || person.full_address || "—"}
             </div>
           </div>
         </div>
 
-        {/* PAN Highlight Box + Search PAN on IRD */}
-        <div className="rounded-lg border border-amber-500/30 bg-amber-50/60 dark:bg-amber-950/20 px-3 py-2 flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <div className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
-              PAN Number
+        {person.pan && (
+          <div className="rounded-md border border-amber-500/30 bg-amber-50/60 px-2 py-1 dark:bg-amber-950/20">
+            <div className="text-[9px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+              PAN
             </div>
-            <div className="font-mono text-sm font-black text-foreground truncate">
-              {person.pan}
-            </div>
+            <div className="truncate font-mono text-xs font-black text-foreground">{person.pan}</div>
           </div>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => onIrdSearch(person.pan || "")}
-            className="h-7 gap-1 text-[11px] font-bold border-amber-500/50 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40 shrink-0"
-            title="PAN कपी गरी IRD पोर्टलमा खोज्नुहोस्"
-          >
-            <ExternalLink className="size-3" />
-            <span>Search PAN</span>
-          </Button>
-        </div>
+        )}
 
-        {/* Business Details */}
-        <div className="space-y-1 text-xs text-muted-foreground">
-          {person.phone && (
-            <div className="flex items-center justify-between gap-2">
-              <span>सम्पर्क:</span>
-              <span className="font-mono font-bold text-foreground">{person.phone}</span>
-            </div>
-          )}
-          {(person.full_address || person.place_detail) && (
-            <div className="flex items-center justify-between gap-2">
-              <span>ठेगाना:</span>
-              <span className="font-semibold text-foreground truncate text-right">
-                {[person.full_address, person.place_detail].filter(Boolean).join(" · ")}
-              </span>
-            </div>
-          )}
-          {planNames && (
-            <div className="flex items-center justify-between gap-2">
-              <span>योजना:</span>
-              <span className="font-semibold text-foreground truncate text-right">{planNames}</span>
-            </div>
-          )}
-          <div className="flex items-center justify-between gap-2">
-            <span>बक्यौता:</span>
-            {dueInfo && dueInfo.months.length > 0 ? (
-              <span className="font-bold text-warning">
-                रु. {dueInfo.total.toLocaleString("en-IN")} ({dueInfo.months.length} महिना)
-              </span>
-            ) : (
-              <span className="font-bold text-success">✓ चुक्ता</span>
+        {isGrid ? (
+          <div className={`truncate text-[10px] font-bold ${hasDue ? "text-warning" : "text-success"}`}>
+            {dueText}
+          </div>
+        ) : (
+          <div className="space-y-0.5 text-[11px] text-muted-foreground">
+            {planLabel !== "—" && (
+              <div className="truncate">
+                {planLabel}
+                {rate > 0 && ` · रु. ${rate.toLocaleString("en-IN")}/महिना`}
+              </div>
             )}
+            {person.phone && (
+              <div className="truncate font-mono text-foreground">📞 {person.phone}</div>
+            )}
+            <div className={`font-bold ${hasDue ? "text-warning" : "text-success"}`}>{dueText}</div>
           </div>
-        </div>
+        )}
       </div>
 
-      {/* Action Box: Call, Direction, Photo/Details, Card, Edit */}
-      <div className="border-t bg-muted/30 px-3 py-2 flex flex-wrap items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1 border-t bg-muted/30 px-2 py-1.5">
         {person.phone && (
-          <Button asChild size="sm" variant="outline" className="h-7 gap-1 text-[11px] font-bold text-emerald-700 border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20">
-            <a href={`tel:${person.phone}`}>
-              <Phone className="size-3" />
-              <span>Call</span>
-            </a>
-          </Button>
-        )}
-        {hasGps && (
           <Button
             asChild
             size="sm"
-            variant="outline"
-            className="h-7 gap-1 text-[11px] font-bold text-blue-700 border-blue-500/40 bg-blue-500/10 hover:bg-blue-500/20"
+            variant="ghost"
+            className="h-7 gap-1 px-1.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400"
           >
-            <a
-              href={`https://www.google.com/maps/dir/?api=1&destination=${person.latitude},${person.longitude}`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <Navigation className="size-3" />
-              <span>Direction</span>
+            <a href={`tel:${person.phone}`}>
+              <Phone className="size-3" />
+              <span className="hidden xl:inline">Call</span>
             </a>
           </Button>
         )}
         {hasGps && (
           <Button
-            type="button"
             size="sm"
-            variant="outline"
-            onClick={onViewMap}
-            className="h-7 gap-1 text-[11px] font-bold"
+            variant="ghost"
+            className="h-7 gap-1 px-1.5 text-[10px] font-bold"
+            onClick={onMap}
           >
             <MapPin className="size-3 text-success" />
-            <span>Map</span>
+            <span className="hidden xl:inline">Map</span>
           </Button>
         )}
         <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={onViewDetails}
-          className="h-7 gap-1 text-[11px] font-bold"
-        >
-          <Eye className="size-3" />
-          <span>{photoSrc ? "Photo & All" : "Details"}</span>
-        </Button>
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={onViewCard}
-          className="h-7 gap-1 text-[11px] font-bold"
-        >
-          <CreditCard className="size-3" />
-          <span>Card</span>
-        </Button>
-        <Button
-          type="button"
           size="sm"
           variant="ghost"
-          onClick={onEdit}
-          className="h-7 px-2 text-[11px] ml-auto"
-          title="सम्पादन"
+          className="h-7 gap-1 px-1.5 text-[10px] font-bold"
+          onClick={onDetails}
         >
+          <Eye className="size-3" />
+          <span className="hidden xl:inline">Details</span>
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 gap-1 px-1.5 text-[10px] font-bold"
+          onClick={onCard}
+        >
+          <CreditCard className="size-3" />
+          <span className="hidden xl:inline">Card</span>
+        </Button>
+        <Button size="sm" variant="ghost" className="ml-auto h-7 px-1.5" onClick={onEdit} title="सम्पादन">
           <Edit2 className="size-3.5" />
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          className="h-7 px-1.5 text-destructive"
+          onClick={onDelete}
+          title="हटाउनुहोस्"
+        >
+          <Trash2 className="size-3.5" />
         </Button>
       </div>
     </div>
@@ -381,6 +455,7 @@ function Masters() {
   >("available");
   const [panToast, setPanToast] = useState<string | null>(null);
   const [search, setSearch] = useState("");
+  const [viewMode, setViewMode] = useState<"table" | "box" | "grid" | "list">("table");
   const [openModal, setOpenModal] = useState(false);
   const [editingCard, setEditingCard] = useState<string | null>(null);
   const [editingWard, setEditingWard] = useState<string | null>(null);
@@ -671,12 +746,19 @@ function Masters() {
       return text.includes(term);
     }) ?? [];
 
+  people.sort((a, b) => {
+    const aNum = Number(String(a.card).replace(/\D/g, "")) || 0;
+    const bNum = Number(String(b.card).replace(/\D/g, "")) || 0;
+    if (bNum !== aNum) return bNum - aNum;
+    return String(b.ward).localeCompare(String(a.ward), undefined, { numeric: true });
+  });
+
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 50;
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [search, selectedWard]);
+  }, [search, selectedWard, availabilityFilter]);
 
   const totalPages = Math.ceil(people.length / pageSize) || 1;
   const paginatedPeople = useMemo(() => {
@@ -1217,6 +1299,35 @@ function Masters() {
             />
           </div>
           <span className="text-sm text-muted-foreground">{people.length} people</span>
+          <div className="inline-flex items-center rounded-md border bg-card p-0.5">
+            {(
+              [
+                { id: "table", label: "तालिका", icon: Table },
+                { id: "box", label: "बक्स", icon: LayoutGrid },
+                { id: "grid", label: "ग्रिड", icon: Grid3x3 },
+                { id: "list", label: "सूची", icon: List },
+              ] as const
+            ).map(({ id, label, icon: Icon }) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => {
+                  setViewMode(id);
+                  setCurrentPage(1);
+                }}
+                title={label}
+                aria-pressed={viewMode === id}
+                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-xs font-semibold transition-colors ${
+                  viewMode === id
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:bg-accent"
+                }`}
+              >
+                <Icon className="size-3.5" />
+                <span className="hidden sm:inline">{label}</span>
+              </button>
+            ))}
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
@@ -1240,34 +1351,364 @@ function Masters() {
         </div>
       </div>
 
-      {availabilityFilter === "business" ? (
+      {viewMode !== "table" && (
         <div className="space-y-4">
-          {paginatedPeople.length === 0 ? (
+          <div
+            className={
+              viewMode === "grid"
+                ? "grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5"
+                : viewMode === "box"
+                  ? "grid gap-4 sm:grid-cols-2 lg:grid-cols-3"
+                  : "flex flex-col gap-2"
+            }
+          >
+            {paginatedPeople.map((p) => (
+              <PersonTile
+                key={`${p.ward}-${p.card}`}
+                person={p}
+                variant={viewMode as "box" | "grid" | "list"}
+                plans={plans}
+                dueInfo={peopleDues.get(`${p.ward}-${p.card}`)}
+                onDetails={() => {
+                  setViewingPerson(p);
+                  setLedgerTab("details");
+                }}
+                onMap={() => setViewingMapPerson(p)}
+                onCard={() => setViewingCardPerson(p)}
+                onEdit={() => handleOpenEdit(p)}
+                onDelete={() => handleDelete(p)}
+              />
+            ))}
+          </div>
+
+          {!people.length && (
             <div className="rounded-xl border bg-card p-10 text-center text-sm text-muted-foreground">
-              PAN नम्बर दर्ता भएको कुनै व्यवसाय फेला परेन।
+              {search
+                ? "कुनै ग्राहक फेला परेन (No matching people)."
+                : "कुनै ग्राहक भेटिएन। 'Add Person' थिची नयाँ ग्राहक दर्ता गर्नुहोस्।"}
             </div>
-          ) : (
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {paginatedPeople.map((p) => (
-                <BusinessPanCard
-                  key={`${p.ward}-${p.card}`}
-                  person={p}
-                  dueInfo={peopleDues.get(`${p.ward}-${p.card}`)}
-                  onViewDetails={() => {
-                    setViewingPerson(p);
-                    setLedgerTab("details");
-                  }}
-                  onViewMap={() => setViewingMapPerson(p)}
-                  onViewCard={() => setViewingCardPerson(p)}
-                  onEdit={() => handleOpenEdit(p)}
-                  onIrdSearch={(panVal) =>
-                    openIrdPanSearch(panVal, (msg) => {
-                      setPanToast(msg);
-                      setTimeout(() => setPanToast(null), 5000);
-                    })
-                  }
-                />
-              ))}
+          )}
+
+          {people.length > pageSize && (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card px-4 py-3 text-xs">
+              <span className="font-semibold text-muted-foreground">
+                देखाउँदै {(currentPage - 1) * pageSize + 1}–
+                {Math.min(currentPage * pageSize, people.length)} / जम्मा {people.length} ग्राहक
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={currentPage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  className="h-7 px-2.5 text-xs font-semibold"
+                >
+                  अघिल्लो (Prev)
+                </Button>
+                <span className="px-2 font-mono font-bold text-foreground">
+                  {currentPage} / {totalPages}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={currentPage >= totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  className="h-7 px-2.5 text-xs font-semibold"
+                >
+                  पछिल्लो (Next)
+                </Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {viewMode === "table" && (
+        availabilityFilter === "business" ? (
+        <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b bg-muted/60 font-bold text-foreground text-xs uppercase tracking-wider">
+              <tr>
+                <th className="px-4 py-3.5">कार्ड र व्यवसाय (Business)</th>
+                <th className="px-3 py-3.5">प्यान (PAN)</th>
+                <th className="px-3 py-3.5">योजना तथा दर (Plan & Rate)</th>
+                <th className="px-3 py-3.5">ठेगाना (Address & Ward)</th>
+                <th className="px-3 py-3.5">सम्पर्क (Contact)</th>
+                <th className="px-3 py-3.5">दर्ता र स्थिति (Status & Dues)</th>
+                <th className="px-4 py-3.5 text-right">कार्य (Actions)</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border">
+              {paginatedPeople.map((p) => {
+                const hasGps = typeof p.latitude === "number" && typeof p.longitude === "number";
+                const remain = peopleDues.get(`${p.ward}-${p.card}`);
+                return (
+                  <tr key={`${p.ward}-${p.card}`} className="transition-colors hover:bg-accent/40">
+                    {/* 1. Business & Card */}
+                    <td className="p-3.5">
+                      <div className="flex items-center gap-2.5">
+                        <PersonPhoto
+                          value={p.locality_photo || ""}
+                          name={p.name}
+                          className="size-9 rounded-md"
+                          onClick={() => {
+                            setViewingPerson(p);
+                            setLedgerTab("details");
+                          }}
+                        />
+                        <span className="font-mono text-xs font-black bg-primary/10 border border-primary/20 text-primary px-2 py-0.5 rounded-md shrink-0 shadow-2xs">
+                          #{p.card}
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5 font-bold text-sm text-foreground">
+                            <span className="truncate">{p.name}</span>
+                            {natureEmoji(p.nature) && (
+                              <span
+                                className="text-base shrink-0 leading-none"
+                                title={p.nature}
+                                aria-label={p.nature}
+                              >
+                                {natureEmoji(p.nature)}
+                              </span>
+                            )}
+                          </div>
+                          {p.nature && (
+                            <div className="text-[10px] text-muted-foreground mt-0.5">{p.nature}</div>
+                          )}
+                        </div>
+                      </div>
+                    </td>
+
+                    {/* 2. PAN */}
+                    <td className="p-3.5">
+                      <div className="flex flex-col gap-1 items-start">
+                        <span className="font-mono text-xs font-black text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/30 border border-amber-500/40 px-2 py-0.5 rounded-md">
+                          {p.pan}
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            openIrdPanSearch(p.pan || "", (msg) => {
+                              setPanToast(msg);
+                              setTimeout(() => setPanToast(null), 5000);
+                            })
+                          }
+                          className="h-7 gap-1 text-[10px] font-bold border-amber-500/50 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40"
+                          title="PAN कपी गरी IRD पोर्टलमा खोज्नुहोस्"
+                        >
+                          <ExternalLink className="size-3" />
+                          <span>Search PAN</span>
+                        </Button>
+                      </div>
+                    </td>
+
+                    {/* 3. Plan & Rate */}
+                    <td className="p-3.5">
+                      {p.plans && p.plans.length > 0 ? (
+                        <div className="flex flex-col gap-1 items-start max-w-[200px]">
+                          <span className="text-xs font-semibold text-primary truncate">
+                            {p.plans.map((sp) => sp.name).join(", ")}
+                          </span>
+                          <span className="text-[11px] font-extrabold text-foreground">
+                            रु. {getCustomerTotalRate(p, plans).toLocaleString("en-IN")}/महिना
+                          </span>
+                        </div>
+                      ) : p.plan ? (
+                        <span className="inline-block rounded-md bg-primary/10 border border-primary/20 px-2 py-0.5 text-xs font-bold text-primary">
+                          {p.plan}
+                        </span>
+                      ) : (
+                        <span className="text-muted-foreground text-xs">—</span>
+                      )}
+                    </td>
+
+                    {/* 4. Address & Ward */}
+                    <td className="p-3.5">
+                      <div className="flex flex-col gap-0.5 max-w-[200px]">
+                        <div className="flex items-center gap-1.5">
+                          <span className="rounded bg-muted px-1.5 py-0.2 text-[11px] font-bold text-foreground">
+                            वडा {p.ward}
+                          </span>
+                          <span className="text-xs font-semibold text-foreground truncate">
+                            {p.municipality || p.district || "—"}
+                          </span>
+                        </div>
+                        <div className="text-xs text-muted-foreground truncate">
+                          {p.tole || p.full_address || "—"}
+                        </div>
+                      </div>
+                    </td>
+
+                    {/* 5. Contact */}
+                    <td className="p-3.5">
+                      <div className="flex flex-col gap-0.5">
+                        <span className="font-mono text-xs font-semibold text-foreground">
+                          {p.phone ? `📞 ${p.phone}` : "—"}
+                        </span>
+                        {p.email && (
+                          <span
+                            className="text-[11px] text-muted-foreground truncate max-w-[160px]"
+                            title={p.email}
+                          >
+                            ✉️ {p.email}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+
+                    {/* 6. Joined Date & Dues Status */}
+                    <td className="p-3.5">
+                      <div className="flex flex-col gap-1 items-start">
+                        {p.joining_date && (
+                          <span className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground">
+                            <CalendarIcon className="size-3" />
+                            {np(p.joining_date)}
+                          </span>
+                        )}
+                        {remain && remain.months.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => { setViewingPerson(p); setLedgerTab("ledger"); }}
+                            className="inline-block rounded-full bg-warning/10 border border-warning/30 px-2 py-0.5 text-[10px] font-bold text-warning hover:bg-warning/20 transition-colors text-left"
+                            title="लेजर हेर्नुहोस् (View Customer Ledger)"
+                          >
+                            बाँकी: रु. {remain.total.toLocaleString("en-IN")} ({remain.months.length} महिना)
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => { setViewingPerson(p); setLedgerTab("ledger"); }}
+                            className="inline-block rounded-full bg-success/10 border border-success/30 px-2 py-0.5 text-[10px] font-bold text-success hover:bg-success/20 transition-colors"
+                            title="लेजर हेर्नुहोस् (View Customer Ledger)"
+                          >
+                            ✓ चुक्ता (लेजर)
+                          </button>
+                        )}
+                      </div>
+                    </td>
+
+                    {/* 7. Actions */}
+                    <td className="p-3.5 text-right">
+                      <div className="inline-flex items-center gap-1">
+                        {p.phone && (
+                          <Button
+                            asChild
+                            size="sm"
+                            variant="outline"
+                            className="h-8 gap-1 border-success/40 bg-success/10 px-2 text-xs font-semibold text-success hover:bg-success/20"
+                            title="फोन गर्नुहोस् (Call)"
+                          >
+                            <a href={`tel:${p.phone}`}>
+                              <Phone className="size-3.5" />
+                              <span className="hidden lg:inline">Call</span>
+                            </a>
+                          </Button>
+                        )}
+                        {hasGps && (
+                          <Button
+                            asChild
+                            size="sm"
+                            variant="outline"
+                            className="h-8 gap-1 border-info/40 bg-info/10 px-2 text-xs font-semibold text-info hover:bg-info/20"
+                            title="दिशा (Google Maps Direction)"
+                          >
+                            <a
+                              href={`https://www.google.com/maps/dir/?api=1&destination=${p.latitude},${p.longitude}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              <Navigation className="size-3.5" />
+                            </a>
+                          </Button>
+                        )}
+                        {hasGps && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-8 gap-1 border-success/40 bg-success/10 px-2 text-xs font-semibold text-success hover:bg-success/20"
+                            title="नक्सामा हेर्नुहोस् (View on GPS Map)"
+                            onClick={() => setViewingMapPerson(p)}
+                          >
+                            <MapPin className="size-3.5 text-success" />
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-8 gap-1 border-info/40 bg-info/10 px-2 text-xs font-semibold text-info hover:bg-info/20"
+                          title="फोटो र विवरण (Photo & Details)"
+                          onClick={() => { setViewingPerson(p); setLedgerTab("details"); }}
+                        >
+                          <Eye className="size-3.5" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          className="h-8 gap-1 border-primary/40 bg-primary/10 px-2 text-xs font-semibold text-primary hover:bg-primary/20"
+                          title="डिजिटल परिचय पत्र (Digital ID Card)"
+                          onClick={() => setViewingCardPerson(p)}
+                        >
+                          <CreditCard className="size-3.5" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-8 text-muted-foreground hover:text-primary hover:bg-primary/10 rounded-lg"
+                          title="सम्पादन गर्नुहोस् (Edit business)"
+                          onClick={() => handleOpenEdit(p)}
+                        >
+                          <Edit2 className="size-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          className="size-8 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg"
+                          title="हटाउनुहोस् (Delete business)"
+                          onClick={() => handleDelete(p)}
+                        >
+                          <Trash2 className="size-4" />
+                        </Button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+              {!people.length && (
+                <EmptyRows columns={7} text="PAN नम्बर दर्ता भएको कुनै व्यवसाय फेला परेन।" />
+              )}
+            </tbody>
+          </table>
+
+          {people.length > pageSize && (
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 bg-muted/20 text-xs">
+              <span className="text-muted-foreground font-semibold">
+                देखाउँदै {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, people.length)} / जम्मा {people.length} व्यवसाय
+              </span>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={currentPage <= 1}
+                  onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                  className="h-7 px-2.5 text-xs font-semibold"
+                >
+                  अघिल्लो (Prev)
+                </Button>
+                <span className="px-2 font-mono font-bold text-foreground">
+                  {currentPage} / {totalPages}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={currentPage >= totalPages}
+                  onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                  className="h-7 px-2.5 text-xs font-semibold"
+                >
+                  पछिल्लो (Next)
+                </Button>
+              </div>
             </div>
           )}
         </div>
@@ -1292,6 +1733,15 @@ function Masters() {
                   {/* 1. Customer & Card */}
                   <td className="p-3.5">
                     <div className="flex items-center gap-2.5">
+                      <PersonPhoto
+                        value={p.locality_photo || ""}
+                        name={p.name}
+                        className="size-9 rounded-md"
+                        onClick={() => {
+                          setViewingPerson(p);
+                          setLedgerTab("details");
+                        }}
+                      />
                       <span className="font-mono text-xs font-black bg-primary/10 border border-primary/20 text-primary px-2 py-0.5 rounded-md shrink-0 shadow-2xs">
                         #{p.card}
                       </span>
@@ -1576,7 +2026,7 @@ function Masters() {
           </div>
         )}
       </div>
-      )}
+      ))}
 
       {/* Add / Edit Customer Modal */}
       {openModal && (
