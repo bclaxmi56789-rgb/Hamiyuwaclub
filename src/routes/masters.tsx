@@ -43,6 +43,10 @@ import {
   BookOpen,
   Printer,
   ArrowRightLeft,
+  Phone,
+  Navigation,
+  Building2,
+  Copy,
 } from "lucide-react";
 import { LocationMap } from "@/components/location-map";
 import { PhotoLightbox } from "@/components/photo-lightbox";
@@ -163,10 +167,219 @@ function useLocalityPhotoSrc(value: string): string {
   return direct || fetched;
 }
 
+function openIrdPanSearch(pan: string, onCopied?: (msg: string) => void) {
+  const clean = pan.trim();
+  if (clean && typeof navigator !== "undefined" && navigator.clipboard) {
+    void navigator.clipboard.writeText(clean).then(() => {
+      onCopied?.(`PAN "${clean}" कपी भयो — IRD पेजमा Paste गर्नुहोस्।`);
+    }).catch(() => {});
+  }
+  if (typeof window !== "undefined") {
+    window.open("https://ird.gov.np/pan-search/", "_blank", "noopener,noreferrer");
+  }
+}
+
+function BusinessPanCard({
+  person,
+  dueInfo,
+  onViewDetails,
+  onViewMap,
+  onViewCard,
+  onEdit,
+  onIrdSearch,
+}: {
+  person: Person;
+  dueInfo: { months: DueMonth[]; total: number } | undefined;
+  onViewDetails: () => void;
+  onViewMap: () => void;
+  onViewCard: () => void;
+  onEdit: () => void;
+  onIrdSearch: (pan: string) => void;
+}) {
+  const photoSrc = useLocalityPhotoSrc(person.locality_photo || "");
+  const hasGps = typeof person.latitude === "number" && typeof person.longitude === "number";
+  const planNames =
+    (person.plans ?? []).map((sp) => sp.name).join(", ") || person.plan || "";
+
+  return (
+    <div className="rounded-xl border bg-card shadow-sm overflow-hidden flex flex-col justify-between">
+      <div className="p-4 space-y-3">
+        {/* Top: Photo + Name + Card */}
+        <div className="flex items-start gap-3">
+          {photoSrc ? (
+            <button
+              type="button"
+              onClick={onViewDetails}
+              className="size-16 shrink-0 rounded-lg overflow-hidden border bg-muted hover:opacity-90 transition-opacity"
+              title="फोटो र विवरण हेर्नुहोस्"
+            >
+              <img src={photoSrc} alt={person.name} className="size-full object-cover" />
+            </button>
+          ) : (
+            <div className="size-16 shrink-0 rounded-lg border bg-muted/50 flex items-center justify-center text-muted-foreground">
+              <Building2 className="size-7" />
+            </div>
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="font-mono text-[11px] font-black bg-primary/10 text-primary px-1.5 py-0.5 rounded">
+                #{person.card}
+              </span>
+              {person.nature && (
+                <span className="text-xs font-semibold text-muted-foreground truncate">
+                  {natureEmoji(person.nature)} {person.nature}
+                </span>
+              )}
+            </div>
+            <h3 className="font-extrabold text-sm text-foreground mt-1 truncate" title={person.name}>
+              {person.name}
+            </h3>
+            <div className="text-xs text-muted-foreground truncate">
+              वडा {person.ward} · {person.tole}
+              {person.municipality ? `, ${person.municipality}` : ""}
+            </div>
+          </div>
+        </div>
+
+        {/* PAN Highlight Box + Search PAN on IRD */}
+        <div className="rounded-lg border border-amber-500/30 bg-amber-50/60 dark:bg-amber-950/20 px-3 py-2 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <div className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+              PAN Number
+            </div>
+            <div className="font-mono text-sm font-black text-foreground truncate">
+              {person.pan}
+            </div>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => onIrdSearch(person.pan || "")}
+            className="h-7 gap-1 text-[11px] font-bold border-amber-500/50 text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/40 shrink-0"
+            title="PAN कपी गरी IRD पोर्टलमा खोज्नुहोस्"
+          >
+            <ExternalLink className="size-3" />
+            <span>Search PAN</span>
+          </Button>
+        </div>
+
+        {/* Business Details */}
+        <div className="space-y-1 text-xs text-muted-foreground">
+          {person.phone && (
+            <div className="flex items-center justify-between gap-2">
+              <span>सम्पर्क:</span>
+              <span className="font-mono font-bold text-foreground">{person.phone}</span>
+            </div>
+          )}
+          {(person.full_address || person.place_detail) && (
+            <div className="flex items-center justify-between gap-2">
+              <span>ठेगाना:</span>
+              <span className="font-semibold text-foreground truncate text-right">
+                {[person.full_address, person.place_detail].filter(Boolean).join(" · ")}
+              </span>
+            </div>
+          )}
+          {planNames && (
+            <div className="flex items-center justify-between gap-2">
+              <span>योजना:</span>
+              <span className="font-semibold text-foreground truncate text-right">{planNames}</span>
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-2">
+            <span>बक्यौता:</span>
+            {dueInfo && dueInfo.months.length > 0 ? (
+              <span className="font-bold text-warning">
+                रु. {dueInfo.total.toLocaleString("en-IN")} ({dueInfo.months.length} महिना)
+              </span>
+            ) : (
+              <span className="font-bold text-success">✓ चुक्ता</span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Action Box: Call, Direction, Photo/Details, Card, Edit */}
+      <div className="border-t bg-muted/30 px-3 py-2 flex flex-wrap items-center gap-1.5">
+        {person.phone && (
+          <Button asChild size="sm" variant="outline" className="h-7 gap-1 text-[11px] font-bold text-emerald-700 border-emerald-500/40 bg-emerald-500/10 hover:bg-emerald-500/20">
+            <a href={`tel:${person.phone}`}>
+              <Phone className="size-3" />
+              <span>Call</span>
+            </a>
+          </Button>
+        )}
+        {hasGps && (
+          <Button
+            asChild
+            size="sm"
+            variant="outline"
+            className="h-7 gap-1 text-[11px] font-bold text-blue-700 border-blue-500/40 bg-blue-500/10 hover:bg-blue-500/20"
+          >
+            <a
+              href={`https://www.google.com/maps/dir/?api=1&destination=${person.latitude},${person.longitude}`}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <Navigation className="size-3" />
+              <span>Direction</span>
+            </a>
+          </Button>
+        )}
+        {hasGps && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={onViewMap}
+            className="h-7 gap-1 text-[11px] font-bold"
+          >
+            <MapPin className="size-3 text-success" />
+            <span>Map</span>
+          </Button>
+        )}
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={onViewDetails}
+          className="h-7 gap-1 text-[11px] font-bold"
+        >
+          <Eye className="size-3" />
+          <span>{photoSrc ? "Photo & All" : "Details"}</span>
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          onClick={onViewCard}
+          className="h-7 gap-1 text-[11px] font-bold"
+        >
+          <CreditCard className="size-3" />
+          <span>Card</span>
+        </Button>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={onEdit}
+          className="h-7 px-2 text-[11px] ml-auto"
+          title="सम्पादन"
+        >
+          <Edit2 className="size-3.5" />
+        </Button>
+      </div>
+    </div>
+  );
+}
+
 function Masters() {
   const { query, ward: appWard, setWard, signedIn, isAdmin } = useWorkspace();
   const [selectedWard, setSelectedWard] = useState<string>("all");
-  const [availabilityFilter, setAvailabilityFilter] = useState<"available" | "not_available" | "all">("available");
+  const [availabilityFilter, setAvailabilityFilter] = useState<
+    "available" | "not_available" | "business" | "all"
+  >("available");
+  const [panToast, setPanToast] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [openModal, setOpenModal] = useState(false);
   const [editingCard, setEditingCard] = useState<string | null>(null);
@@ -443,11 +656,13 @@ function Masters() {
   const allPeopleList = query.data?.people ?? [];
   const availableCount = allPeopleList.filter((p) => p.home_available !== false).length;
   const notAvailableCount = allPeopleList.filter((p) => p.home_available === false).length;
+  const businessCount = allPeopleList.filter((p) => Boolean(p.pan?.trim())).length;
 
   const people =
     allPeopleList.filter((p) => {
       if (availabilityFilter === "available" && p.home_available === false) return false;
       if (availabilityFilter === "not_available" && p.home_available !== false) return false;
+      if (availabilityFilter === "business" && !p.pan?.trim()) return false;
       if (selectedWard !== "all" && p.ward !== selectedWard) return false;
       const term = search.toLowerCase();
       const planNames = p.plans?.map((x) => x.name).join(" ") || "";
@@ -904,7 +1119,7 @@ function Masters() {
           variant={availabilityFilter === "available" ? "default" : "outline"}
           onClick={() => {
             setAvailabilityFilter("available");
-            setPage(1);
+            setCurrentPage(1);
           }}
           className={`font-bold ${
             availabilityFilter === "available"
@@ -920,7 +1135,7 @@ function Masters() {
           variant={availabilityFilter === "not_available" ? "default" : "outline"}
           onClick={() => {
             setAvailabilityFilter("not_available");
-            setPage(1);
+            setCurrentPage(1);
           }}
           className={`font-bold ${
             availabilityFilter === "not_available"
@@ -933,16 +1148,44 @@ function Masters() {
         <Button
           type="button"
           size="sm"
+          variant={availabilityFilter === "business" ? "default" : "outline"}
+          onClick={() => {
+            setAvailabilityFilter("business");
+            setCurrentPage(1);
+          }}
+          className={`gap-1.5 font-bold ${
+            availabilityFilter === "business"
+              ? "bg-amber-600 text-white hover:bg-amber-700"
+              : "border-amber-500/50 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:bg-amber-950/30 dark:text-amber-300"
+          }`}
+        >
+          <Building2 className="size-3.5" />
+          <span>व्यवसाय / PAN ({businessCount})</span>
+        </Button>
+        <Button
+          type="button"
+          size="sm"
           variant={availabilityFilter === "all" ? "default" : "outline"}
           onClick={() => {
             setAvailabilityFilter("all");
-            setPage(1);
+            setCurrentPage(1);
           }}
           className="font-bold"
         >
           सबै ({allPeopleList.length})
         </Button>
       </div>
+
+      {panToast && (
+        <div className="mb-3 rounded-lg border border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 px-3 py-2 text-xs font-semibold text-amber-800 dark:text-amber-200 flex items-center justify-between">
+          <span className="flex items-center gap-1.5">
+            <Copy className="size-3.5" /> {panToast}
+          </span>
+          <button type="button" onClick={() => setPanToast(null)} className="text-xs underline">
+            बन्द
+          </button>
+        </div>
+      )}
 
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-1 flex-wrap items-center gap-2">
@@ -997,6 +1240,38 @@ function Masters() {
         </div>
       </div>
 
+      {availabilityFilter === "business" ? (
+        <div className="space-y-4">
+          {paginatedPeople.length === 0 ? (
+            <div className="rounded-xl border bg-card p-10 text-center text-sm text-muted-foreground">
+              PAN नम्बर दर्ता भएको कुनै व्यवसाय फेला परेन।
+            </div>
+          ) : (
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {paginatedPeople.map((p) => (
+                <BusinessPanCard
+                  key={`${p.ward}-${p.card}`}
+                  person={p}
+                  dueInfo={peopleDues.get(`${p.ward}-${p.card}`)}
+                  onViewDetails={() => {
+                    setViewingPerson(p);
+                    setLedgerTab("details");
+                  }}
+                  onViewMap={() => setViewingMapPerson(p)}
+                  onViewCard={() => setViewingCardPerson(p)}
+                  onEdit={() => handleOpenEdit(p)}
+                  onIrdSearch={(panVal) =>
+                    openIrdPanSearch(panVal, (msg) => {
+                      setPanToast(msg);
+                      setTimeout(() => setPanToast(null), 5000);
+                    })
+                  }
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
       <div className="overflow-x-auto rounded-xl border bg-card shadow-sm">
         <table className="w-full text-left text-sm">
           <thead className="border-b bg-muted/60 font-bold text-foreground text-xs uppercase tracking-wider">
@@ -1301,6 +1576,7 @@ function Masters() {
           </div>
         )}
       </div>
+      )}
 
       {/* Add / Edit Customer Modal */}
       {openModal && (
@@ -2224,14 +2500,32 @@ function Masters() {
                         (वैकल्पिक / Optional)
                       </span>
                     </label>
-                    <input
-                      aria-label="PAN Number"
-                      className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm font-mono text-foreground"
-                      placeholder="उदा: 601234567"
-                      maxLength={20}
-                      value={form.pan ?? ""}
-                      onChange={(e) => setForm({ ...form, pan: e.target.value })}
-                    />
+                    <div className="mt-1 flex gap-1.5">
+                      <input
+                        aria-label="PAN Number"
+                        className="w-full rounded border bg-background px-3 py-2 text-sm font-mono text-foreground"
+                        placeholder="उदा: 601234567"
+                        maxLength={20}
+                        value={form.pan ?? ""}
+                        onChange={(e) => setForm({ ...form, pan: e.target.value })}
+                      />
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="shrink-0 gap-1 text-xs font-bold"
+                        onClick={() =>
+                          openIrdPanSearch(form.pan || "", (msg) => {
+                            setPanToast(msg);
+                            setTimeout(() => setPanToast(null), 5000);
+                          })
+                        }
+                        title="PAN कपी गरी IRD पोर्टलमा खोज्नुहोस्"
+                      >
+                        <ExternalLink className="size-3.5" />
+                        <span>Search PAN</span>
+                      </Button>
+                    </div>
                   </div>
 
                   <div>
