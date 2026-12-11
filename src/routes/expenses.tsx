@@ -2458,19 +2458,19 @@ function ExpensesPage() {
       </div>
 
       <Tabs value={tab} onValueChange={setTab} className="min-w-0">
-        <TabsList className="grid grid-cols-3 w-full max-w-md">
-          <TabsTrigger value="fixed_asset" className="gap-1">
-            <Building className="h-4 w-4" />
+        <TabsList className="grid grid-cols-3 w-full max-w-2xl h-auto gap-1">
+          <TabsTrigger value="fixed_asset" className="gap-1 min-w-0 whitespace-normal text-center leading-tight py-1.5">
+            <Building className="h-4 w-4 shrink-0" />
             <span className="hidden sm:inline">स्थायी सम्पत्ति (Fixed Assets)</span>
             <span className="sm:hidden">Assets</span>
           </TabsTrigger>
-          <TabsTrigger value="item" className="gap-1">
-            <Package className="h-4 w-4" />
+          <TabsTrigger value="item" className="gap-1 min-w-0 whitespace-normal text-center leading-tight py-1.5">
+            <Package className="h-4 w-4 shrink-0" />
             <span className="hidden sm:inline">सामान/वस्तु (Items)</span>
             <span className="sm:hidden">Items</span>
           </TabsTrigger>
-          <TabsTrigger value="expense" className="gap-1">
-            <FileText className="h-4 w-4" />
+          <TabsTrigger value="expense" className="gap-1 min-w-0 whitespace-normal text-center leading-tight py-1.5">
+            <FileText className="h-4 w-4 shrink-0" />
             <span className="hidden sm:inline">खर्च (OpEx)</span>
             <span className="sm:hidden">OpEx</span>
           </TabsTrigger>
