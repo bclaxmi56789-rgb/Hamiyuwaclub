@@ -1079,7 +1079,7 @@ export function employeeAdvanceTransactions(
  *   is not double-counted)
  * - Salary paid (cash) → Dr: net_salary
  * - Advance paid (cash) → Dr
- * - Reimbursement bills (employee_reimbursed expenses) → Dr: the bill
+ * - Reimbursement bills (employee_reimbursed expenses) → Cr: the bill
  *   payable sits on the employee's ledger instead of the vendor's
  * Draft (pending) payroll rows do not post.
  */
@@ -1181,8 +1181,8 @@ export function buildEmployeeLedger(params: {
         : `कर्मचारी भार (Reimbursement)${bill ? ` — बिल नं. ${bill}` : ""}`,
       source: "reimbursement",
       ref: bill,
-      dr: amount,
-      cr: 0,
+      dr: 0,
+      cr: amount,
       sortKey: date ? date.slice(0, 7).replace("/", "-") : "9999-99",
       rank: 3,
     });
