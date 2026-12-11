@@ -619,12 +619,21 @@ export const addTripPoints = createServerFn({ method: "POST" })
 
 export const getActiveTripSession = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
+  .inputValidator(
+    z
+      .object({
+        employee_id: z.string().trim().max(100).optional().default(""),
+      })
+      .optional(),
+  )
+  .handler(async ({ data, context }) => {
+    const empId = data?.employee_id?.trim() || "";
     const res = await context.supabase
       .from("trip_sessions")
       .select("*")
       .eq("owner_id", context.userId)
       .eq("status", "active")
+      .eq("employee_id", empId)
       .order("started_at", { ascending: false })
       .limit(1);
     if (res.error) return null;

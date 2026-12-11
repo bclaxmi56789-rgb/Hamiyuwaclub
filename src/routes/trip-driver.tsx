@@ -197,14 +197,17 @@ function TripDriverPage() {
     }
   }, [driverLocation, broadcastToDashboard]);
 
-  // Resume an unfinished trip session after reload / returning to the tab
+  // Resume ONLY this driver's own unfinished trip session after reload / returning to the tab
   // and automatically restart live GPS tracking if not already running.
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
+    setActiveTrip(null);
     (async () => {
       try {
-        const session = await getActiveTripSessionFn();
+        const session = await getActiveTripSessionFn({
+          data: { employee_id: activeEmployeeId || "" },
+        });
         if (!cancelled && session) {
           setActiveTrip(session);
           setTripType(session.trip_type);
@@ -221,7 +224,7 @@ function TripDriverPage() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId]);
+  }, [userId, activeEmployeeId]);
 
   // Flush buffered trip points every 5s and immediately when app is backgrounded/hidden
   useEffect(() => {
@@ -1606,6 +1609,20 @@ function TripDriverPage() {
         {tripSessionErr && (
           <span className="text-[11px] font-bold text-destructive">{tripSessionErr}</span>
         )}
+
+        {/* Show other drivers currently on an active trip (read-only status, never show End Trip for another driver) */}
+        {activeTripSessions
+          .filter((s) => s.id !== activeTrip?.id)
+          .map((s) => (
+            <span
+              key={s.id}
+              className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-bold text-amber-800 dark:text-amber-200"
+            >
+              <span className="inline-block size-2 animate-pulse rounded-full bg-amber-500" />
+              {s.trip_type === "dumping" ? "🗑️" : "🚚"}{" "}
+              {s.employee_name || "अन्य चालक"} ट्रिपमा हुनुहुन्छ (On Trip)
+            </span>
+          ))}
       </div>
 
       {locatingStatus && (
