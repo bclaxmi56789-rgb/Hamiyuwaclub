@@ -1964,3 +1964,43 @@ export function calculateTheliBooking(
     isFullyExhausted: remainingCount === 0,
   };
 }
+
+/**
+ * Builds the child theli item that carries the still-unbooked voucher range
+ * after a partial booking/conversion. It stays assigned to the same collector
+ * so the leftover range can be reported and converted separately later.
+ */
+export function buildRemainingTheliItem(
+  source: TheliStockItem,
+  remaining: { from: string; to: string; count: number },
+  id: string,
+  nowIso = new Date().toISOString(),
+): TheliStockItem {
+  return {
+    id,
+    ...(source.batch_id !== undefined ? { batch_id: source.batch_id } : {}),
+    municipality: source.municipality,
+    ward: source.ward,
+    fiscal_year: source.fiscal_year,
+    ...(source.theli_no !== undefined ? { theli_no: source.theli_no } : {}),
+    range_from: remaining.from,
+    range_to: remaining.to,
+    total_vouchers: remaining.count,
+    status: "issued",
+    is_remaining_open: true,
+    issued_to_id: source.issued_to_id || "",
+    issued_to_name: source.issued_to_name || "",
+    supervisor_name: source.supervisor_name || "",
+    issued_date: source.issued_date || "",
+    booked_vouchers_count: 0,
+    cancelled_count: 0,
+    remaining_vouchers_count: remaining.count,
+    remaining_range_from: "",
+    remaining_range_to: "",
+    amount_booked: 0,
+    amount_obtained: 0,
+    balance: 0,
+    converted_to_receipt: false,
+    updated_at: nowIso,
+  };
+}

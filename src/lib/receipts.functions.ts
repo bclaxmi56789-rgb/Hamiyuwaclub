@@ -5,11 +5,14 @@ import {
   validateReceipt,
   validateReference,
   validateDateInFiscalYear,
+  calculateTheliBooking,
+  buildRemainingTheliItem,
   type Person,
   type Receipt,
   type PlanItem,
   DEFAULT_PLANS,
   type ReceiptMonthItem,
+  type TheliStockItem,
 } from "./receipt-rules";
 
 export const getReceiptData = createServerFn({ method: "GET" })
@@ -237,24 +240,37 @@ export const convertTheliBalanceToReceipt = createServerFn({ method: "POST" })
 
     // The full booked amount (काटिएको रकम) becomes the receipt
     let balance = Math.round(data.amount * 100) / 100;
-    let alreadyConverted = false;
+    let currentItem: TheliStockItem | null = null;
+    let leftoverRange: { from: string; to: string; count: number } | null = null;
     try {
       const res = await supabase
         .from("theli_stock_items")
-        .select("amount_booked,amount_obtained,issued_to_name,last_voucher_booked,converted_to_receipt")
+        .select("*")
         .eq("id", data.item_id)
         .eq("owner_id", context.userId)
         .maybeSingle();
       if (!res.error && res.data) {
-        alreadyConverted = (res.data as { converted_to_receipt?: boolean }).converted_to_receipt === true;
-        if (alreadyConverted)
+        currentItem = res.data as unknown as TheliStockItem;
+        if (currentItem.converted_to_receipt === true)
           throw new Error("यो थेली पहिले नै रूपान्तरित भइसकेको छ (रूपान्तरित)। दोब्बा रूपान्तरण गर्न सकिँदैन।");
-        const dbBooked = Math.round(Number(res.data.amount_booked) * 100) / 100;
+        const dbBooked = Math.round(Number(currentItem.amount_booked) * 100) / 100;
         if (data.amount > 0) {
           balance = Math.round(data.amount * 100) / 100;
         } else if (dbBooked > 0) {
           balance = dbBooked;
         }
+        // Unbooked voucher range that must stay with the collector after this
+        // conversion so it can be reported / converted separately later.
+        const booking = calculateTheliBooking(
+          currentItem,
+          data.last_voucher_booked || currentItem.last_voucher_booked,
+        );
+        leftoverRange =
+          booking.remainingRange &&
+          booking.remainingRange.count > 0 &&
+          booking.remainingRange.count < currentItem.total_vouchers
+            ? booking.remainingRange
+            : null;
       }
     } catch (e) {
       if (e instanceof Error && (e.message.includes("काटिएको रकम") || e.message.includes("रूपान्तरित")))
@@ -401,17 +417,69 @@ export const convertTheliBalanceToReceipt = createServerFn({ method: "POST" })
           Math.round(Number(current.data.amount_booked) * 100) / 100,
           balance,
         );
+
+        // Keep the unbooked range with the same collector as a fresh active theli
+        // so it can be reported and converted separately later. Ensure it exists
+        // BEFORE detaching it from the parent so a failed insert can't lose it.
+        let childEnsured = !leftoverRange;
+        if (leftoverRange && currentItem) {
+          const child = buildRemainingTheliItem(
+            currentItem,
+            leftoverRange,
+            `th-rem-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6)}`,
+          );
+          try {
+            const existing = await supabase
+              .from("theli_stock_items")
+              .select("id")
+              .eq("owner_id", context.userId)
+              .eq("ward", child.ward)
+              .eq("fiscal_year", child.fiscal_year)
+              .eq("range_from", child.range_from)
+              .eq("range_to", child.range_to)
+              .limit(1);
+            if (existing.error) {
+              childEnsured = false;
+            } else if ((existing.data?.length ?? 0) > 0) {
+              childEnsured = true;
+            } else {
+              const ins = await supabase
+                .from("theli_stock_items")
+                .insert({ ...child, owner_id: context.userId });
+              if (!ins.error) {
+                childEnsured = true;
+              } else {
+                const retry = await supabase
+                  .from("theli_stock_items")
+                  .insert({ ...child, batch_id: null, owner_id: context.userId });
+                childEnsured = !retry.error;
+              }
+            }
+          } catch {
+            childEnsured = false;
+          }
+        }
+
+        const updatePayload: Record<string, unknown> = {
+          amount_booked: booked,
+          amount_obtained: booked,
+          balance: 0,
+          converted_to_receipt: true,
+          status: "completed",
+          last_voucher_booked: data.last_voucher_booked || data.range_to,
+          updated_at: new Date().toISOString(),
+        };
+        // Detach the leftover range only once its own active theli exists;
+        // otherwise the fetch self-heal will retry later.
+        if (childEnsured) {
+          updatePayload["remaining_vouchers_count"] = 0;
+          updatePayload["remaining_range_from"] = "";
+          updatePayload["remaining_range_to"] = "";
+          updatePayload["is_remaining_open"] = false;
+        }
         await supabase
           .from("theli_stock_items")
-          .update({
-            amount_booked: booked,
-            amount_obtained: booked,
-            balance: 0,
-            converted_to_receipt: true,
-            status: "completed",
-            last_voucher_booked: data.last_voucher_booked || data.range_to,
-            updated_at: new Date().toISOString(),
-          })
+          .update(updatePayload)
           .eq("id", data.item_id)
           .eq("owner_id", context.userId);
 
@@ -429,14 +497,14 @@ export const convertTheliBalanceToReceipt = createServerFn({ method: "POST" })
             out_entries: [
               {
                 from: data.range_from || current.data.range_from || "",
-                to: data.range_to || current.data.range_to || "",
-                count: 0,
+                to: data.last_voucher_booked || data.range_to || current.data.range_to || "",
+                count: Number(currentItem?.booked_vouchers_count) || 0,
               },
             ],
             closing_serial: data.last_voucher_booked || data.range_to || "",
             amount: booked,
             cleared_amount: booked,
-            remarks: `थेली भुक्तानी दाखिला (रसिद नं. ${receipt.receipt_no}): ${data.range_from}–${data.range_to}`,
+            remarks: `थेली भुक्तानी दाखिला (रसिद नं. ${receipt.receipt_no}): ${data.range_from}–${data.last_voucher_booked || data.range_to}`,
             cancelled_count: 0,
             net_valid_count: 0,
             updated_at: new Date().toISOString(),

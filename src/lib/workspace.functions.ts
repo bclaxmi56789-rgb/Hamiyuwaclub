@@ -34,6 +34,7 @@ import {
   calculateTheliStockCounts,
   generateTheliRanges,
   calculateTheliBooking,
+  buildRemainingTheliItem,
 } from "./receipt-rules";
 
 import { z } from "zod";
@@ -3457,6 +3458,87 @@ export const getTheliStockData = createServerFn({ method: "GET" })
       if (!res.error && res.data) items.push(...(res.data as unknown as TheliStockItem[]));
     } catch {
       // Table may not be migrated yet
+    }
+
+    // Self-heal legacy rows where a partial conversion marked the whole theli
+    // finished but left unbooked vouchers stranded with no active range to
+    // report / convert. Split that leftover range into its own active theli,
+    // still assigned to the same collector.
+    try {
+      const existingKeys = new Set(
+        items.map((it) => `${it.ward}|${it.fiscal_year}|${it.range_from}|${it.range_to}`),
+      );
+      const legacyParents = items.filter(
+        (it) =>
+          it.converted_to_receipt === true &&
+          it.status === "completed" &&
+          Number(it.remaining_vouchers_count) > 0,
+      );
+      for (const parent of legacyParents) {
+        let remaining: { from: string; to: string; count: number } | null = null;
+        if (parent.remaining_range_from && parent.remaining_range_to) {
+          remaining = {
+            from: parent.remaining_range_from,
+            to: parent.remaining_range_to,
+            count: Number(parent.remaining_vouchers_count),
+          };
+        } else if (parent.last_voucher_booked) {
+          const calc = calculateTheliBooking(parent, parent.last_voucher_booked);
+          remaining =
+            calc.remainingRange &&
+            calc.remainingRange.count < Number(parent.total_vouchers)
+              ? calc.remainingRange
+              : null;
+        }
+        if (!remaining || remaining.count <= 0) continue;
+
+        const key = `${parent.ward}|${parent.fiscal_year}|${remaining.from}|${remaining.to}`;
+        const ownKey = `${parent.ward}|${parent.fiscal_year}|${parent.range_from}|${parent.range_to}`;
+        let childEnsured = key !== ownKey && existingKeys.has(key);
+        if (!childEnsured) {
+          const child = buildRemainingTheliItem(
+            parent,
+            remaining,
+            `th-rem-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6)}`,
+          );
+          let ins = await context.supabase
+            .from("theli_stock_items")
+            .insert({ ...child, owner_id: context.userId });
+          if (ins.error) {
+            ins = await context.supabase
+              .from("theli_stock_items")
+              .insert({ ...child, batch_id: null, owner_id: context.userId });
+          }
+          if (!ins.error) {
+            items.push(child);
+            existingKeys.add(key);
+            childEnsured = true;
+          }
+        }
+        // Only detach the remainder once its own active theli exists, so a
+        // failed split can never lose vouchers. Otherwise leave it for retry.
+        if (!childEnsured) continue;
+
+        const upd = await context.supabase
+          .from("theli_stock_items")
+          .update({
+            remaining_vouchers_count: 0,
+            remaining_range_from: "",
+            remaining_range_to: "",
+            is_remaining_open: false,
+            updated_at: new Date().toISOString(),
+          })
+          .eq("id", parent.id)
+          .eq("owner_id", context.userId);
+        if (!upd.error) {
+          parent.remaining_vouchers_count = 0;
+          parent.remaining_range_from = "";
+          parent.remaining_range_to = "";
+          parent.is_remaining_open = false;
+        }
+      }
+    } catch {
+      // Self-heal is best-effort; never block loading the theli data.
     }
 
     try {

@@ -905,6 +905,7 @@ import {
   generateTheliRanges,
   sortTheliAvailableRanges,
   calculateTheliBooking,
+  buildRemainingTheliItem,
   type TheliStockItem,
 } from "../lib/receipt-rules";
 
@@ -1095,5 +1096,93 @@ describe("Theli Stock Master and Range Calculations", () => {
       count: 5,
     });
     expect(calc.isFullyExhausted).toBe(false);
+  });
+
+  it("keeps the unbooked remainder when a partially booked theli is converted", () => {
+    // 50-voucher theli (5201-5250), only 11 vouchers booked (5201-5211).
+    const item: TheliStockItem = {
+      id: "th-49",
+      municipality: "वीरेन्द्रनगर",
+      ward: "10",
+      fiscal_year: "2083/84",
+      theli_no: 49,
+      range_from: "5201",
+      range_to: "5250",
+      total_vouchers: 50,
+      status: "partially_booked",
+      issued_to_id: "emp-1",
+      issued_to_name: "Mina Kumari Khattri",
+      last_voucher_booked: "5211",
+      booked_vouchers_count: 11,
+      remaining_range_from: "5212",
+      remaining_range_to: "5250",
+      remaining_vouchers_count: 39,
+      amount_booked: 9850,
+      amount_obtained: 9850,
+      balance: 0,
+    };
+
+    const calc = calculateTheliBooking(item, item.last_voucher_booked);
+    expect(calc.remainingRange).toEqual({ from: "5212", to: "5250", count: 39 });
+
+    const child = buildRemainingTheliItem(
+      item,
+      calc.remainingRange!,
+      "th-rem-test",
+      "2026-01-01T00:00:00.000Z",
+    );
+    expect(child.range_from).toBe("5212");
+    expect(child.range_to).toBe("5250");
+    expect(child.total_vouchers).toBe(39);
+    expect(child.status).toBe("issued");
+    expect(child.issued_to_name).toBe("Mina Kumari Khattri");
+    expect(child.remaining_vouchers_count).toBe(39);
+    expect(child.amount_booked).toBe(0);
+    expect(child.converted_to_receipt).toBe(false);
+  });
+
+  it("does not split a fully booked theli with no remaining range", () => {
+    const item: TheliStockItem = {
+      id: "th-1",
+      municipality: "वीरेन्द्रनगर",
+      ward: "4",
+      fiscal_year: "2081/82",
+      range_from: "GT-001",
+      range_to: "GT-050",
+      total_vouchers: 50,
+      status: "partially_booked",
+      last_voucher_booked: "GT-050",
+      booked_vouchers_count: 50,
+      amount_booked: 25000,
+      amount_obtained: 25000,
+    };
+
+    const calc = calculateTheliBooking(item, item.last_voucher_booked);
+    expect(calc.remainingRange).toBeNull();
+    expect(calc.isFullyExhausted).toBe(true);
+  });
+
+  it("recovers the leftover range from a legacy converted row (no remaining_range fields)", () => {
+    // Legacy state from the bug: already converted/completed but 39 vouchers stranded.
+    const legacy: TheliStockItem = {
+      id: "th-49",
+      municipality: "वीरेन्द्रनगर",
+      ward: "10",
+      fiscal_year: "2083/84",
+      range_from: "5201",
+      range_to: "5250",
+      total_vouchers: 50,
+      status: "completed",
+      converted_to_receipt: true,
+      last_voucher_booked: "5211",
+      booked_vouchers_count: 11,
+      remaining_vouchers_count: 39,
+      amount_booked: 9850,
+      amount_obtained: 9850,
+      balance: 0,
+    };
+
+    const calc = calculateTheliBooking(legacy, legacy.last_voucher_booked);
+    expect(calc.remainingRange).toEqual({ from: "5212", to: "5250", count: 39 });
   });
 });

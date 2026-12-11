@@ -308,6 +308,17 @@ function AssetsPage() {
         },
       });
 
+      const convertBooking = convertTarget
+        ? calculateTheliBooking(
+            convertTarget,
+            convertLastVoucher || convertTarget.last_voucher_booked,
+          )
+        : null;
+      const hasLeftover =
+        !!convertBooking?.remainingRange &&
+        convertBooking.remainingRange.count > 0 &&
+        convertBooking.remainingRange.count < (convertTarget?.total_vouchers ?? 0);
+
       const updatedItems = stockItems.map((it) =>
         it.id === convertTarget.id
           ? {
@@ -318,10 +329,18 @@ function AssetsPage() {
               balance: 0,
               converted_to_receipt: true,
               last_voucher_booked: convertLastVoucher || it.last_voucher_booked,
+              ...(hasLeftover
+                ? {
+                    remaining_vouchers_count: 0,
+                    remaining_range_from: "",
+                    remaining_range_to: "",
+                    is_remaining_open: false,
+                  }
+                : {}),
             }
           : it,
       );
-      setStockItems(updatedItems);
+      setStockItems(updatedItems as TheliStockItem[]);
       try {
         localStorage.setItem(hamiCacheKey("hami_theli_stock_items"), JSON.stringify(updatedItems));
       } catch {}
@@ -1697,9 +1716,22 @@ function AssetsPage() {
                               {item.status === "completed" && (
                                 <>
                                   {item.converted_to_receipt ? (
-                                    <span className="inline-flex items-center gap-1 rounded-full bg-success/10 border border-success/30 px-2 py-1 text-[10px] font-bold text-success">
-                                      ✓ रूपान्तरित
-                                    </span>
+                                    <div className="flex items-center gap-1">
+                                      <span className="inline-flex items-center gap-1 rounded-full bg-success/10 border border-success/30 px-2 py-1 text-[10px] font-bold text-success">
+                                        ✓ रूपान्तरित
+                                      </span>
+                                      {(item.remaining_vouchers_count ?? 0) > 0 && (
+                                        <Button
+                                          size="sm"
+                                          variant="outline"
+                                          className="h-7 px-2 text-[10px] font-bold text-warning border-warning/40 hover:bg-warning/10"
+                                          onClick={() => refreshAll()}
+                                          title="बाँकी दायरा छुट्याएर सक्रिय थेलीको रूपमा देखाउनुहोस्"
+                                        >
+                                          बाँकी छुट्याउनुहोस्
+                                        </Button>
+                                      )}
+                                    </div>
                                   ) : (
                                     <Button
                                       size="sm"
