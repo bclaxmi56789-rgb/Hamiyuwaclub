@@ -2758,9 +2758,10 @@ export const getAppConfiguration = createServerFn({ method: "GET" })
         .from("app_configuration")
         .select("*")
         .eq("owner_id", context.userId)
-        .maybeSingle();
+        .order("updated_at", { ascending: false })
+        .limit(1);
       if (res.error) throw new Error(res.error.message);
-      return res.data;
+      return (res.data?.[0] as Record<string, unknown> | undefined) ?? null;
     } catch {
       return null;
     }
@@ -2832,12 +2833,14 @@ export const saveAppConfiguration = createServerFn({ method: "POST" })
       .from("app_configuration")
       .select("id")
       .eq("owner_id", context.userId)
-      .maybeSingle();
-    if (existing.data?.id) {
+      .order("updated_at", { ascending: false })
+      .limit(1);
+    const existingId = existing.data?.[0]?.id as string | undefined;
+    if (existingId) {
       const upd = await context.supabase
         .from("app_configuration")
         .update(payload)
-        .eq("id", existing.data.id as string)
+        .eq("id", existingId)
         .select("*")
         .single();
       if (!upd.error) return upd.data;
@@ -2847,7 +2850,7 @@ export const saveAppConfiguration = createServerFn({ method: "POST" })
         const retry = await context.supabase
           .from("app_configuration")
           .update(payload)
-          .eq("id", existing.data.id as string)
+          .eq("id", existingId)
           .select("*")
           .single();
         if (!retry.error) return retry.data;

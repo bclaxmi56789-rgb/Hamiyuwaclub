@@ -437,8 +437,12 @@ function SettingsPage() {
   async function loadServerConfig() {
     try {
       const serverConfig = await getAppConfigFn();
-      if (serverConfig) {
-        const merged = saveStoredConfig(serverConfig as Partial<AppConfig>);
+      if (serverConfig && typeof serverConfig === "object") {
+        const cleanRow: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(serverConfig as Record<string, unknown>)) {
+          if (v !== null && v !== undefined) cleanRow[k] = v;
+        }
+        const merged = saveStoredConfig(cleanRow as Partial<AppConfig>);
         setForm(ensureFiscalYearDefaults(merged));
         // Keep the Admin PIN field in sync with the persisted value — it stays
         // unchanged unless the admin explicitly updates it.
@@ -585,8 +589,7 @@ function SettingsPage() {
     setSaving(true);
     setSavedSuccess(false);
     try {
-      saveStoredConfig({ ...form });
-      await saveAppConfigFn({
+      const saved = await saveAppConfigFn({
         data: {
           entity_name: form.entity_name,
           entity_sub_name: form.entity_sub_name,
@@ -610,6 +613,7 @@ function SettingsPage() {
           custom_ai_model: form.custom_ai_model,
         },
       });
+      saveStoredConfig({ ...form, ...(saved && typeof saved === "object" ? saved : {}) });
       setSavedSuccess(true);
       setTimeout(() => setSavedSuccess(false), 3500);
     } catch (err: unknown) {
