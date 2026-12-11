@@ -2806,8 +2806,17 @@ export const saveAppConfiguration = createServerFn({ method: "POST" })
       const m = /Could not find the '([^']+)' column|column "([^"]+)" of relation/i.exec(msg || "");
       return m?.[1] || m?.[2];
     };
+    const existingPre = await context.supabase
+      .from("app_configuration")
+      .select("id")
+      .eq("owner_id", context.userId)
+      .order("updated_at", { ascending: false })
+      .limit(1);
+    const existingPreId = existingPre.data?.[0]?.id as string | undefined;
+
     const payload: Record<string, unknown> = {
       ...data,
+      id: existingPreId || context.userId,
       owner_id: context.userId,
       updated_at: new Date().toISOString(),
     };
