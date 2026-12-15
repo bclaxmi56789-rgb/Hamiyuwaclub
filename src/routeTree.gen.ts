@@ -31,6 +31,7 @@ import { Route as ReceiptsPaymentsRouteImport } from './routes/receipts-payments
 import { Route as ReportsRouteImport } from './routes/reports'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SettingsRouteImport } from './routes/settings'
+import { Route as TolesRouteImport } from './routes/toles'
 import { Route as TripDriverRouteImport } from './routes/trip-driver'
 import { Route as VendorsRouteImport } from './routes/vendors'
 import { Route as VisitorGateRouteImport } from './routes/visitor-gate'
@@ -145,6 +146,11 @@ const SettingsRoute = SettingsRouteImport.update({
   path: '/settings',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TolesRoute = TolesRouteImport.update({
+  id: '/toles',
+  path: '/toles',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const TripDriverRoute = TripDriverRouteImport.update({
   id: '/trip-driver',
   path: '/trip-driver',
@@ -184,6 +190,7 @@ export interface FileRoutesByFullPath {
   '/reports': typeof ReportsRoute
   '/reset-password': typeof ResetPasswordRoute
   '/settings': typeof SettingsRoute
+  '/toles': typeof TolesRoute
   '/trip-driver': typeof TripDriverRoute
   '/vendors': typeof VendorsRoute
   '/visitor-gate': typeof VisitorGateRoute
@@ -211,6 +218,7 @@ export interface FileRoutesByTo {
   '/reports': typeof ReportsRoute
   '/reset-password': typeof ResetPasswordRoute
   '/settings': typeof SettingsRoute
+  '/toles': typeof TolesRoute
   '/trip-driver': typeof TripDriverRoute
   '/vendors': typeof VendorsRoute
   '/visitor-gate': typeof VisitorGateRoute
@@ -239,6 +247,7 @@ export interface FileRoutesById {
   '/reports': typeof ReportsRoute
   '/reset-password': typeof ResetPasswordRoute
   '/settings': typeof SettingsRoute
+  '/toles': typeof TolesRoute
   '/trip-driver': typeof TripDriverRoute
   '/vendors': typeof VendorsRoute
   '/visitor-gate': typeof VisitorGateRoute
@@ -268,6 +277,7 @@ export interface FileRouteTypes {
     | '/reports'
     | '/reset-password'
     | '/settings'
+    | '/toles'
     | '/trip-driver'
     | '/vendors'
     | '/visitor-gate'
@@ -295,6 +305,7 @@ export interface FileRouteTypes {
     | '/reports'
     | '/reset-password'
     | '/settings'
+    | '/toles'
     | '/trip-driver'
     | '/vendors'
     | '/visitor-gate'
@@ -322,6 +333,7 @@ export interface FileRouteTypes {
     | '/reports'
     | '/reset-password'
     | '/settings'
+    | '/toles'
     | '/trip-driver'
     | '/vendors'
     | '/visitor-gate'
@@ -350,6 +362,7 @@ export interface RootRouteChildren {
   ReportsRoute: typeof ReportsRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SettingsRoute: typeof SettingsRoute
+  TolesRoute: typeof TolesRoute
   TripDriverRoute: typeof TripDriverRoute
   VendorsRoute: typeof VendorsRoute
   VisitorGateRoute: typeof VisitorGateRoute
@@ -511,6 +524,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/toles': {
+      id: '/toles'
+      path: '/toles'
+      fullPath: '/toles'
+      preLoaderRoute: typeof TolesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/trip-driver': {
       id: '/trip-driver'
       path: '/trip-driver'
@@ -558,6 +578,7 @@ const rootRouteChildren: RootRouteChildren = {
   ReportsRoute: ReportsRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SettingsRoute: SettingsRoute,
+  TolesRoute: TolesRoute,
   TripDriverRoute: TripDriverRoute,
   VendorsRoute: VendorsRoute,
   VisitorGateRoute: VisitorGateRoute,

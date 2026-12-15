@@ -1,8 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useAppConfig } from "@/lib/app-config";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useServerFn } from "@tanstack/react-start";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { useAppState, SignInPanel } from "@/components/app-shell";
 import { BSDatePicker } from "@/components/bs-date-picker";
@@ -32,7 +32,11 @@ import {
   type PlanItem,
   type DueMonth,
 } from "@/lib/receipt-rules";
-import { CameraBarcodeScanner } from "@/components/camera-barcode-scanner";
+const LazyCameraBarcodeScanner = lazy(() =>
+  import("@/components/camera-barcode-scanner").then((m) => ({
+    default: m.CameraBarcodeScanner,
+  })),
+);
 import { ScanLine, X, AlertTriangle, CheckCircle2, RefreshCw } from "lucide-react";
 
 const money = (n: number) => "रु. " + n.toLocaleString("en-IN");
@@ -151,6 +155,7 @@ function Index() {
     ward,
     setWard,
     signedIn,
+    userId,
     ready,
     signOut,
     activeEmployeeId,
@@ -164,10 +169,6 @@ function Index() {
     activeEmployee?.name || (userEmail ? userEmail.split("@")[0] : "Admin");
 
   const appConfig = useAppConfig();
-  const [receipts, setReceipts] = useState<Receipt[]>([]);
-  const [people, setPeople] = useState<Person[]>([]);
-  const [plans, setPlans] = useState<PlanItem[]>([]);
-  const [payments, setPayments] = useState<{ card: string; month: number; year?: number }[]>([]);
   const [date, setDate] = useState("");
   const [year, setYear] = useState("");
   const [p, setP] = useState<Person>({
@@ -178,15 +179,6 @@ function Index() {
     phone: "",
   });
   const [mode, setMode] = useState("");
-  const [accounts, setAccounts] = useState<
-    Array<{
-      id: string;
-      name: string;
-      account_type: "cash" | "bank";
-      account_number: string | null;
-      opening_balance: number;
-    }>
-  >([]);
   const [accountId, setAccountId] = useState("");
   const [sel, setSel] = useState<Record<string, string>>({});
 
@@ -202,22 +194,11 @@ function Index() {
     }
   }, [searchParams.ward, ward, setWard]);
 
-  useEffect(() => {
-    if (searchParams.card && people.length > 0) {
-      const match = people.find((x) => x.card.toLowerCase() === searchParams.card?.toLowerCase());
-      if (match) {
-        setP({ ...match });
-      }
-    }
-  }, [searchParams.card, people]);
   const [err, setErr] = useState("");
   const [printed, setPrinted] = useState<Receipt | null>(null);
-  const [nextNo, setNextNo] = useState(1);
   const [refNo, setRefNo] = useState("");
   const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [suggestions, setSuggestions] = useState(false);
-  const [revision, setRevision] = useState(0);
 
   /* scanner */
   const [scanMode, setScanMode] = useState(false);
@@ -232,24 +213,18 @@ function Index() {
   const queryClient = useQueryClient();
 
   /* cash/bank accounts for the भुक्तानी खाता picker (नगद तथा बैंक मास्टर) */
+  const accountsQuery = useQuery({
+    queryKey: ["rp_accounts", userId],
+    queryFn: () => fetchAccounts(),
+    enabled: Boolean(signedIn && userId),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  });
+  const accounts = accountsQuery.data ?? [];
+
   useEffect(() => {
-    let active = true;
-    if (!signedIn) {
-      setAccounts([]);
-      setAccountId("");
-      return;
-    }
-    fetchAccounts()
-      .then((arr) => {
-        if (active) setAccounts(arr);
-      })
-      .catch(() => {
-        if (active) setAccounts([]);
-      });
-    return () => {
-      active = false;
-    };
-  }, [signedIn, revision]);
+    if (!signedIn) setAccountId("");
+  }, [signedIn]);
 
   useEffect(() => {
     setDate(todayBS());
@@ -258,39 +233,39 @@ function Index() {
     setYear(String(fiscalYear(todayBS()) ?? 2082));
   }, []);
 
+  const receiptQuery = useQuery({
+    queryKey: ["receipt_data", userId, ward, Number(year) || 0],
+    queryFn: () => fetchRecords({ data: { ward, year: Number(year) } }),
+    enabled: Boolean(signedIn && userId && ward && year),
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+  });
+
+  const emptyPeople = useMemo<Person[]>(() => [], []);
+  const emptyReceipts = useMemo<Receipt[]>(() => [], []);
+  const emptyPayments = useMemo<{ card: string; month: number; year?: number }[]>(() => [], []);
+  const emptyPlans = useMemo<PlanItem[]>(() => [], []);
+  const people = receiptQuery.data?.people ?? emptyPeople;
+  const receipts = receiptQuery.data?.receipts ?? emptyReceipts;
+  const payments = receiptQuery.data?.payments ?? emptyPayments;
+  const nextNo = receiptQuery.data?.nextNo ?? 1;
+  const plans = receiptQuery.data?.plans?.length ? receiptQuery.data.plans : emptyPlans;
+  const loading = Boolean(signedIn && ward && year && receiptQuery.isPending);
+
   useEffect(() => {
-    if (!signedIn || !ward || !year) {
-      setPeople([]);
-      setReceipts([]);
-      setPayments([]);
-      setNextNo(1);
-      setLoading(false);
-      return;
+    if (receiptQuery.isError) {
+      setErr("Could not load records. Please try again.");
     }
-    let active = true;
-    setLoading(true);
-    setPeople([]);
-    setReceipts([]);
-    setPayments([]);
-    fetchRecords({ data: { ward, year: Number(year) } })
-      .then((data) => {
-        if (!active) return;
-        setPeople(data.people);
-        setReceipts(data.receipts);
-        setPayments(data.payments);
-        setNextNo(data.nextNo);
-        if (data.plans && data.plans.length > 0) setPlans(data.plans);
-      })
-      .catch(() => {
-        if (active) setErr("Could not load records. Please try again.");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [signedIn, ward, year, revision]);
+  }, [receiptQuery.isError]);
+
+  useEffect(() => {
+    if (searchParams.card && people.length > 0) {
+      const match = people.find((x) => x.card.toLowerCase() === searchParams.card?.toLowerCase());
+      if (match) {
+        setP({ ...match });
+      }
+    }
+  }, [searchParams.card, people]);
 
   useEffect(() => {
     // When the ward changes, clear the form — but keep a scanned customer whose
@@ -338,7 +313,9 @@ function Index() {
       setSel({});
       return;
     }
-    const defRate = String(getCustomerTotalRate(found, plans) || 500);
+    const defRate = String(
+      found.home_available === false ? 0 : getCustomerTotalRate(found, plans) || 500,
+    );
     const auto: Record<string, string> = {};
     dueMonths.forEach(({ fy, month, amount }) => {
       auto[`${fy}:${month}`] = amount !== undefined ? String(amount) : defRate;
@@ -360,6 +337,7 @@ function Index() {
 
   const defaultRate = useMemo(() => {
     if (!found) return "500";
+    if (found.home_available === false) return "0";
     return String(getCustomerTotalRate(found, plans) || 500);
   }, [found, plans]);
 
@@ -492,11 +470,11 @@ function Index() {
       setRefNo("");
       setAccountId("");
       setSuggestions(false);
-      setRevision((n) => n + 1);
-      queryClient.invalidateQueries({ queryKey: ["workspace"] });
+      void queryClient.invalidateQueries({ queryKey: ["receipt_data"] });
+      void queryClient.invalidateQueries({ queryKey: ["workspace"] });
     } catch (e) {
       setErr(e instanceof Error ? e.message : "Could not save receipt.");
-      setRevision((n) => n + 1);
+      void queryClient.invalidateQueries({ queryKey: ["receipt_data"] });
     } finally {
       setBusy(false);
     }
@@ -1134,10 +1112,18 @@ function Index() {
             </div>
 
             {/* LIVE CAMERA BARCODE SCANNER */}
-            <CameraBarcodeScanner
-              onScan={(scanned) => handleScan(scanned)}
-              onClose={() => setScanMode(false)}
-            />
+            <Suspense
+              fallback={
+                <div className="py-10 text-center text-xs text-muted-foreground">
+                  क्यामेरा स्क्यानर लोड हुँदैछ...
+                </div>
+              }
+            >
+              <LazyCameraBarcodeScanner
+                onScan={(scanned) => handleScan(scanned)}
+                onClose={() => setScanMode(false)}
+              />
+            </Suspense>
 
             {/* Manual / Handheld USB Scanner fallback */}
             <div className="mt-4 border-t border-border pt-3">

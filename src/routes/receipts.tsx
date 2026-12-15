@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useWorkspace, WorkspacePage, EmptyRows, money } from "@/components/workspace";
 import { Button } from "@/components/ui/button";
 import { np, MONTHS, fiscalLabel } from "@/lib/receipt-rules";
@@ -23,13 +23,30 @@ function History() {
   const { query, ward, year } = useWorkspace();
   const [search, setSearch] = useState("");
   const [selected, setSelected] = useState<Receipt | null>(null);
-  const receipts =
-    query.data?.receipts.filter(
-      (r) =>
-        (!ward || r.ward === ward) &&
-        Number(r.year) === year &&
-        `${r.name} ${r.card} ${r.no}`.toLowerCase().includes(search.toLowerCase()),
-    ) ?? [];
+  const [page, setPage] = useState(1);
+  const pageSize = 50;
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, ward, year]);
+
+  const receipts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (
+      query.data?.receipts.filter(
+        (r) =>
+          (!ward || r.ward === ward) &&
+          Number(r.year) === year &&
+          (!q || `${r.name} ${r.card} ${r.no}`.toLowerCase().includes(q)),
+      ) ?? []
+    );
+  }, [query.data?.receipts, ward, year, search]);
+
+  const totalPages = Math.max(1, Math.ceil(receipts.length / pageSize));
+  const paginatedReceipts = useMemo(
+    () => receipts.slice((page - 1) * pageSize, page * pageSize),
+    [receipts, page],
+  );
   return (
     <WorkspacePage title="Receipt history">
       <div className="no-print">
@@ -64,7 +81,7 @@ function History() {
               </tr>
             </thead>
             <tbody>
-              {receipts.map((r) => (
+              {paginatedReceipts.map((r) => (
                 <tr className="border-b" key={r.id}>
                   <td className="p-3">{r.no}</td>
                   <td className="p-3 whitespace-nowrap">{np(r.date)}</td>
@@ -105,6 +122,36 @@ function History() {
             </tbody>
           </table>
         </div>
+        {receipts.length > pageSize && (
+          <div className="mt-4 flex items-center justify-between text-xs text-muted-foreground">
+            <span>
+              {np((page - 1) * pageSize + 1)}–{np(Math.min(page * pageSize, receipts.length))} / जम्मा {np(receipts.length)} रसिद
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={page <= 1}
+                onClick={() => setPage((p) => Math.max(1, p - 1))}
+              >
+                अघिल्लो
+              </Button>
+              <span>
+                पृष्ठ {np(page)} / {np(totalPages)}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={page >= totalPages}
+                onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              >
+                अर्को
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
       {selected && <ReceiptVoucher r={selected} onClose={() => setSelected(null)} />}
     </WorkspacePage>

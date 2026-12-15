@@ -6,7 +6,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import {
   saveCustomer,
   deleteCustomer,
-  savePlan,
   uploadLocalityPhoto,
   deleteLocalityPhoto,
   getLocalityPhoto,
@@ -16,6 +15,7 @@ import { BUSINESS_NATURES, natureEmoji } from "@/lib/nature";
 import {
   MUNICIPALITIES,
   SURKHET_DISTRICT,
+  BIRENDRANAGAR_WARD_10_TOLES,
   findMunicipalityForTole,
   findWardForTole,
   getToleOptions,
@@ -51,8 +51,18 @@ import {
   LayoutGrid,
   Grid3x3,
   List,
+  Compass,
+  LocateFixed,
+  Home,
+  User,
 } from "lucide-react";
-import { LocationMap } from "@/components/location-map";
+import { LocationMap, type LocationAddressResult } from "@/components/location-map";
+import {
+  suggestTolesFromGps,
+  formatDistance,
+  normalizeDistrictName,
+  normalizeMunicipalityName,
+} from "@/lib/geo";
 import { PhotoLightbox } from "@/components/photo-lightbox";
 import { BSDatePicker } from "@/components/bs-date-picker";
 import {
@@ -73,6 +83,7 @@ import {
   type DueMonth,
   type OpeningDue,
   type Receipt,
+  type ToleMasterItem,
 } from "@/lib/receipt-rules";
 import { DigitalCard } from "@/components/digital-card";
 
@@ -242,7 +253,10 @@ function PersonTile({
   onDelete: () => void;
 }) {
   const hasGps = typeof person.latitude === "number" && typeof person.longitude === "number";
-  const planLabel = (person.plans ?? []).map((sp) => sp.name).join(", ") || person.plan || "—";
+  const planLabel =
+    person.home_available === false
+      ? "—"
+      : (person.plans ?? []).map((sp) => sp.name).join(", ") || person.plan || "—";
   const rate = getCustomerTotalRate(person, plans);
   const hasDue = Boolean(dueInfo && dueInfo.months.length > 0);
   const dueText = hasDue
@@ -470,7 +484,6 @@ function Masters() {
   const queryClient = useQueryClient();
   const saveRecord = useServerFn(saveCustomer);
   const deleteRecord = useServerFn(deleteCustomer);
-  const savePlanRecord = useServerFn(savePlan);
   const uploadPhotoFn = useServerFn(uploadLocalityPhoto);
   const deletePhotoFn = useServerFn(deleteLocalityPhoto);
 
@@ -485,8 +498,100 @@ function Masters() {
   const [camOpen, setCamOpen] = useState(false);
   const [camOpening, setCamOpening] = useState(false);
   const [camErr, setCamErr] = useState("");
-  const [newTole, setNewTole] = useState("");
-  const [showNewTole, setShowNewTole] = useState(false);
+  const [lastReverseAddress, setLastReverseAddress] = useState<LocationAddressResult | null>(null);
+  const toleManualRef = useRef(false);
+  const locationManualRef = useRef(false);
+  const toleMasterList = useMemo<ToleMasterItem[]>(() => {
+    const rows = (query.data?.toles ?? []) as ToleMasterItem[];
+    if (rows.length > 0) return rows;
+    return BIRENDRANAGAR_WARD_10_TOLES.map((t, idx) => ({
+      id: `default-w10-${idx}`,
+      district: SURKHET_DISTRICT,
+      municipality: "वीरेन्द्रनगर नगरपालिका",
+      ward: "10",
+      tole: t.tole,
+      chairperson: t.chairperson,
+      phone: t.phone,
+      latitude: t.latitude,
+      longitude: t.longitude,
+      remarks: t.remarks,
+      is_active: true,
+    }));
+  }, [query.data?.toles]);
+  const gpsInference = useMemo(
+    () =>
+      suggestTolesFromGps({
+        latitude: form.latitude,
+        longitude: form.longitude,
+        toles: toleMasterList,
+        people: query.data?.people ?? [],
+        reverseAddress: lastReverseAddress,
+        preferredMunicipality: form.municipality,
+        preferredWard: editingWard ?? form.ward,
+        limit: 8,
+      }),
+    [
+      form.latitude,
+      form.longitude,
+      toleMasterList,
+      query.data?.people,
+      lastReverseAddress,
+      form.municipality,
+      editingWard,
+      form.ward,
+    ],
+  );
+  const selectedToleInfo = useMemo(() => {
+    const cleanTole = (form.tole || "").trim();
+    if (!cleanTole) return null;
+    const normMuni = normalizeMunicipalityName(form.municipality);
+    return (
+      toleMasterList.find(
+        (t) =>
+          (t.tole || "").trim() === cleanTole &&
+          (!form.ward || (t.ward || "").trim() === form.ward.trim()) &&
+          (!normMuni ||
+            !t.municipality ||
+            normalizeMunicipalityName(t.municipality) === normMuni),
+      ) ??
+      toleMasterList.find((t) => (t.tole || "").trim() === cleanTole) ??
+      null
+    );
+  }, [toleMasterList, form.tole, form.ward, form.municipality]);
+
+  const filteredWardMasterToles = useMemo(() => {
+    const tmActive = toleMasterList.filter((t) => t.is_active !== false && t.tole);
+    const normMuni = normalizeMunicipalityName(form.municipality);
+    return tmActive.filter(
+      (t) =>
+        (!normMuni || normalizeMunicipalityName(t.municipality) === normMuni) &&
+        (!form.ward || (t.ward || "").trim() === form.ward.trim()),
+    );
+  }, [toleMasterList, form.municipality, form.ward]);
+  const ghardhaniOptions = useMemo(() => {
+    const rows = query.data?.people ?? [];
+    const cleanTole = (form.tole || "").trim();
+    const cleanWard = (form.ward || "").trim();
+    let filtered = cleanTole
+      ? rows.filter(
+          (p) =>
+            (!cleanWard || String(p.ward ?? "").trim() === cleanWard) &&
+            String(p.tole ?? "").trim() === cleanTole,
+        )
+      : rows.slice();
+    const currentRef = form.ghardhani_ref || "";
+    if (currentRef && !filtered.some((p) => `${p.ward}:${p.card}` === currentRef)) {
+      const selected = rows.find((p) => `${p.ward}:${p.card}` === currentRef);
+      if (selected) filtered = [...filtered, selected];
+    }
+    return filtered
+      .slice()
+      .sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? "")))
+      .map((p) => ({
+        value: `${p.ward}:${p.card}`,
+        label: `${p.name} — वडा ${p.ward}, कार्ड नं. ${p.card}`,
+      }));
+  }, [query.data?.people, form.tole, form.ward, form.ghardhani_ref]);
   const formPhotoSrc = useLocalityPhotoSrc(form.locality_photo);
   const viewerPhotoSrc = useLocalityPhotoSrc(viewingMapPerson?.locality_photo || "");
   const viewPhotoSrc = useLocalityPhotoSrc(viewingPerson?.locality_photo || "");
@@ -666,20 +771,6 @@ function Masters() {
     }
   };
 
-  const [isCreatingPlan, setIsCreatingPlan] = useState(false);
-  const [newPlanForm, setNewPlanForm] = useState({
-    name: "",
-    uom: "महिना (Month)",
-    rate: 0,
-    trips: 1,
-    no_of_trips: 1,
-    amount: 0,
-    incentive: 0,
-    chargeable_amount: 0,
-    description: "",
-  });
-  const [savingPlan, setSavingPlan] = useState(false);
-
   // Tole Merge / Rename state
   const bulkRenameToleFn = useServerFn(bulkRenameTole);
   const [toleMergeOpen, setToleMergeOpen] = useState(false);
@@ -728,30 +819,47 @@ function Masters() {
   const formTotalDueAmount = formDueMonths.reduce((s, dm) => s + (dm.amount ?? formMonthlyFee), 0);
   const formOverdueCount = formDueMonths.filter((d) => d.isOverdue).length;
 
-  const allPeopleList = query.data?.people ?? [];
-  const availableCount = allPeopleList.filter((p) => p.home_available !== false).length;
-  const notAvailableCount = allPeopleList.filter((p) => p.home_available === false).length;
-  const businessCount = allPeopleList.filter((p) => Boolean(p.pan?.trim())).length;
+  const allPeopleList = useMemo(() => query.data?.people ?? [], [query.data?.people]);
+  const { availableCount, notAvailableCount, businessCount } = useMemo(() => {
+    let available = 0;
+    let notAvailable = 0;
+    let business = 0;
+    for (const p of allPeopleList) {
+      if (p.home_available === false) notAvailable += 1;
+      else available += 1;
+      if (p.pan?.trim()) business += 1;
+    }
+    return { availableCount: available, notAvailableCount: notAvailable, businessCount: business };
+  }, [allPeopleList]);
 
-  const people =
-    allPeopleList.filter((p) => {
-      if (availabilityFilter === "available" && p.home_available === false) return false;
-      if (availabilityFilter === "not_available" && p.home_available !== false) return false;
-      if (availabilityFilter === "business" && !p.pan?.trim()) return false;
-      if (selectedWard !== "all" && p.ward !== selectedWard) return false;
-      const term = search.toLowerCase();
+  // Pre-build search haystack + numeric card key once per customer list change
+  const indexedPeople = useMemo(() => {
+    return allPeopleList.map((p) => {
       const planNames = p.plans?.map((x) => x.name).join(" ") || "";
-      const text =
+      const haystack =
         `${p.name} ${p.card} ${p.district ?? ""} ${p.municipality ?? ""} ${p.tole} ${p.ward} ${p.phone} ${p.email ?? ""} ${p.pan ?? ""} ${p.full_address ?? ""} ${p.plan ?? ""} ${planNames} ${p.joining_date ?? ""} ${p.nature ?? ""} ${p.place_detail ?? ""}`.toLowerCase();
-      return text.includes(term);
-    }) ?? [];
+      const cardNum = Number(String(p.card).replace(/\D/g, "")) || 0;
+      return { p, haystack, cardNum };
+    });
+  }, [allPeopleList]);
 
-  people.sort((a, b) => {
-    const aNum = Number(String(a.card).replace(/\D/g, "")) || 0;
-    const bNum = Number(String(b.card).replace(/\D/g, "")) || 0;
-    if (bNum !== aNum) return bNum - aNum;
-    return String(b.ward).localeCompare(String(a.ward), undefined, { numeric: true });
-  });
+  const people = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    const filtered = indexedPeople
+      .filter(({ p, haystack }) => {
+        if (availabilityFilter === "available" && p.home_available === false) return false;
+        if (availabilityFilter === "not_available" && p.home_available !== false) return false;
+        if (availabilityFilter === "business" && !p.pan?.trim()) return false;
+        if (selectedWard !== "all" && p.ward !== selectedWard) return false;
+        if (term && !haystack.includes(term)) return false;
+        return true;
+      })
+      .sort((a, b) => {
+        if (b.cardNum !== a.cardNum) return b.cardNum - a.cardNum;
+        return String(b.p.ward).localeCompare(String(a.p.ward), undefined, { numeric: true });
+      });
+    return filtered.map((item) => item.p);
+  }, [indexedPeople, availabilityFilter, selectedWard, search]);
 
   const [currentPage, setCurrentPage] = useState(1);
   const pageSize = 50;
@@ -791,18 +899,9 @@ function Masters() {
 
   const handleOpenAdd = () => {
     setForm(getEmptyForm(selectedWard !== "all" ? selectedWard : appWard || "1"));
-    setIsCreatingPlan(false);
-    setNewPlanForm({
-      name: "",
-      uom: "महिना (Month)",
-      rate: 0,
-      trips: 1,
-      no_of_trips: 1,
-      amount: 0,
-      incentive: 0,
-      chargeable_amount: 0,
-      description: "",
-    });
+    setLastReverseAddress(null);
+    toleManualRef.current = false;
+    locationManualRef.current = false;
     setEditingCard(null);
     setEditingWard(null);
     setErr("");
@@ -810,8 +909,11 @@ function Masters() {
   };
 
   const handleOpenEdit = (p: Person, forceConvertToYes = false) => {
+    const isHomeAvailableForEdit = forceConvertToYes ? true : p.home_available !== false;
     let initialPlans: CustomerPlanSubscription[] = [];
-    if (p.plans && Array.isArray(p.plans) && p.plans.length > 0) {
+    if (!isHomeAvailableForEdit) {
+      initialPlans = [];
+    } else if (p.plans && Array.isArray(p.plans) && p.plans.length > 0) {
       initialPlans = p.plans.map((sp) => {
         const matched = plans.find((x) => x.id === sp.plan_id);
         return {
@@ -851,12 +953,15 @@ function Masters() {
 
     const isPlaceholderName = (p.name || "").trim() === "घरमा नभेटिएको (Pending)";
     const isPlaceholderTole = (p.tole || "").trim() === "अज्ञात";
+    setLastReverseAddress(null);
+    toleManualRef.current = !(forceConvertToYes && isPlaceholderTole) && Boolean(p.tole?.trim());
+    locationManualRef.current = Boolean(p.district?.trim() || p.municipality?.trim());
 
     setForm({
       card: p.card,
       name: forceConvertToYes && isPlaceholderName ? "" : p.name,
-      district: p.district || "",
-      municipality: p.municipality || "",
+      district: normalizeDistrictName(p.district) || p.district || "",
+      municipality: normalizeMunicipalityName(p.municipality) || "",
       ward: p.ward,
       tole: forceConvertToYes && isPlaceholderTole ? "" : p.tole,
       phone: p.phone || "",
@@ -865,7 +970,7 @@ function Masters() {
       full_address: p.full_address || "",
       plans: initialPlans,
       plan: initialPlans.map((ip) => ip.name).join(", "),
-      plan_id: initialPlans[0]?.plan_id || plans[0]?.id || "",
+      plan_id: initialPlans[0]?.plan_id || "",
       joining_date: p.joining_date || todayBS(),
       latitude: p.latitude ?? null,
       longitude: p.longitude ?? null,
@@ -880,19 +985,7 @@ function Masters() {
       no_of_rental_rooms: p.no_of_rental_rooms ?? null,
       ghardhani_name: p.ghardhani_name || "",
       ghardhani_ref: p.ghardhani_ref || "",
-      home_available: forceConvertToYes ? true : p.home_available !== false,
-    });
-    setIsCreatingPlan(false);
-    setNewPlanForm({
-      name: "",
-      uom: "महिना (Month)",
-      rate: 0,
-      trips: 1,
-      no_of_trips: 1,
-      amount: 0,
-      incentive: 0,
-      chargeable_amount: 0,
-      description: "",
+      home_available: isHomeAvailableForEdit,
     });
     setEditingCard(p.card);
     setEditingWard(p.ward);
@@ -976,78 +1069,6 @@ function Masters() {
     });
   };
 
-  async function handleQuickSavePlan() {
-    if (!newPlanForm.name.trim()) {
-      setErr("कृपया योजनाको नाम प्रविष्ट गर्नुहोस् (Please enter plan name).");
-      return;
-    }
-    if (newPlanForm.amount <= 0) {
-      setErr("कृपया मान्य दर वा रकम प्रविष्ट गर्नुहोस् (Please enter valid amount/rate).");
-      return;
-    }
-    setSavingPlan(true);
-    setErr("");
-    try {
-      const net = Math.max(0, Number(newPlanForm.amount) - (Number(newPlanForm.incentive) || 0));
-      const tripsVal = Number(newPlanForm.trips ?? newPlanForm.no_of_trips ?? 1) || 1;
-      const saved = await savePlanRecord({
-        data: {
-          name: newPlanForm.name.trim(),
-          uom: newPlanForm.uom.trim() || "महिना (Month)",
-          rate: Number(newPlanForm.rate) || Number(newPlanForm.amount),
-          trips: tripsVal,
-          no_of_trips: tripsVal,
-          amount: Number(newPlanForm.amount),
-          incentive: Number(newPlanForm.incentive) || 0,
-          chargeable_amount: net,
-          description: newPlanForm.description.trim(),
-          is_active: true,
-        },
-      });
-      await queryClient.invalidateQueries({ queryKey: ["workspace"] });
-
-      const newSub: CustomerPlanSubscription = {
-        plan_id: saved.id,
-        name: saved.name,
-        amount: saved.amount,
-        incentive: saved.incentive,
-        chargeable_amount: saved.chargeable_amount,
-        uom: saved.uom || "महिना (Month)",
-        quantity: 1,
-        trips: saved.trips || saved.no_of_trips || tripsVal,
-        no_of_trips: saved.trips || saved.no_of_trips || tripsVal,
-      };
-
-      setForm((prev) => {
-        const nextPlans = [...(prev.plans || []), newSub];
-        return {
-          ...prev,
-          plans: nextPlans,
-          plan: nextPlans.map((sp) => sp.name).join(", "),
-          plan_id: nextPlans[0]?.plan_id || saved.id,
-        };
-      });
-      setIsCreatingPlan(false);
-      setNewPlanForm({
-        name: "",
-        uom: "महिना (Month)",
-        rate: 0,
-        trips: 1,
-        no_of_trips: 1,
-        amount: 0,
-        incentive: 0,
-        chargeable_amount: 0,
-        description: "",
-      });
-    } catch (err) {
-      setErr(
-        err instanceof Error ? err.message : "योजना सुरक्षित गर्न सकिएन (Could not save plan).",
-      );
-    } finally {
-      setSavingPlan(false);
-    }
-  }
-
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
     const isHomeAvailable = form.home_available !== false;
@@ -1108,48 +1129,14 @@ function Masters() {
     setBusy(true);
     setErr("");
     try {
-      if (isAdmin && isCreatingPlan && newPlanForm.name.trim()) {
-        if (newPlanForm.amount <= 0) {
-          setErr("नयाँ योजनाको लागि मान्य मासिक रकम प्रविष्ट गर्नुहोस्।");
-          setBusy(false);
-          return;
-        }
-        const net = Math.max(0, Number(newPlanForm.amount) - (Number(newPlanForm.incentive) || 0));
-        const tripsVal = Number(newPlanForm.trips ?? newPlanForm.no_of_trips ?? 1) || 1;
-        const savedPlan = await savePlanRecord({
-          data: {
-            name: newPlanForm.name.trim(),
-            uom: newPlanForm.uom.trim() || "महिना (Month)",
-            rate: Number(newPlanForm.rate) || Number(newPlanForm.amount),
-            trips: tripsVal,
-            no_of_trips: tripsVal,
-            amount: Number(newPlanForm.amount),
-            incentive: Number(newPlanForm.incentive) || 0,
-            chargeable_amount: net,
-            description: newPlanForm.description.trim(),
-            is_active: true,
-          },
-        });
-        const createdSub: CustomerPlanSubscription = {
-          plan_id: savedPlan.id,
-          name: savedPlan.name,
-          amount: savedPlan.amount,
-          incentive: savedPlan.incentive,
-          chargeable_amount: savedPlan.chargeable_amount,
-          uom: savedPlan.uom || "महिना (Month)",
-          quantity: 1,
-          trips: savedPlan.trips || savedPlan.no_of_trips || tripsVal,
-          no_of_trips: savedPlan.trips || savedPlan.no_of_trips || tripsVal,
-        };
-        form.plans = [...(form.plans || []), createdSub];
-      }
-
-      form.plan = (form.plans || [])
+      const plansForSave = isHomeAvailable ? form.plans || [] : [];
+      form.plans = plansForSave;
+      form.plan = plansForSave
         .map((sp) =>
           sp.quantity && sp.quantity > 1 ? `${sp.name} (${sp.quantity} ${sp.uom || ""})` : sp.name,
         )
         .join(", ");
-      form.plan_id = form.plans?.[0]?.plan_id || "";
+      form.plan_id = plansForSave[0]?.plan_id || "";
 
       await saveRecord({
         data: {
@@ -1164,7 +1151,6 @@ function Masters() {
       await queryClient.invalidateQueries({ queryKey: ["workspace"] });
       setOpenModal(false);
       setForm(getEmptyForm(selectedWard !== "all" ? selectedWard : appWard || "1"));
-      setIsCreatingPlan(false);
       setEditingCard(null);
       setEditingWard(null);
     } catch (e) {
@@ -1506,7 +1492,9 @@ function Masters() {
 
                     {/* 3. Plan & Rate */}
                     <td className="p-3.5">
-                      {p.plans && p.plans.length > 0 ? (
+                      {p.home_available === false ? (
+                        <span className="text-muted-foreground text-xs">—</span>
+                      ) : p.plans && p.plans.length > 0 ? (
                         <div className="flex flex-col gap-1 items-start max-w-[200px]">
                           <span className="text-xs font-semibold text-primary truncate">
                             {p.plans.map((sp) => sp.name).join(", ")}
@@ -1774,7 +1762,9 @@ function Masters() {
 
                   {/* 2. Plan & Rate */}
                   <td className="p-3.5">
-                    {p.plans && p.plans.length > 0 ? (
+                    {p.home_available === false ? (
+                      <span className="text-muted-foreground text-xs">—</span>
+                    ) : p.plans && p.plans.length > 0 ? (
                       <div className="flex flex-col gap-1 items-start max-w-[220px]">
                         {p.plans.map((sp, idx) => {
                           const qty = sp.quantity || 1;
@@ -2040,7 +2030,7 @@ function Masters() {
                     : "नयाँ ग्राहक दर्ता (Add Person)"}
                 </h2>
                 <p className="text-xs text-muted-foreground">
-                  जिल्ला, नगरपालिका, वडा, योजना, दर्ता मिति, बक्यौता, प्यान, ठेगाना र GPS लोकेसन।
+                  १. टोल/GPS पहिचान → २. ग्राहक/व्यवसाय → ३. घरको फोटो र तल्ला → ४. सेवा योजना र बक्यौता।
                 </p>
               </div>
               <button
@@ -2053,7 +2043,7 @@ function Masters() {
             </div>
 
             <form onSubmit={handleSave} className="flex flex-1 flex-col overflow-hidden">
-              <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+              <div className="flex-1 overflow-y-auto px-6 py-4 space-y-5">
                 {/* Step 0: Are people available at home? */}
                 <div className="rounded-xl border-2 border-primary/20 bg-primary/5 p-3.5 space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2062,7 +2052,7 @@ function Masters() {
                         घरमा मानिस उपलब्ध छन्? (Are people available at home?) *
                       </div>
                       <div className="text-[11px] text-muted-foreground">
-                        घरमा मानिस नभेटिएमा GPS, घरको फोटो र उपलब्ध विवरण मात्र सेभ गरी पछि पूरा गर्न सकिन्छ।
+                        घरमा मानिस नभेटिएमा GPS, टोल, घरको फोटो, तल्ला र उपलब्ध विवरण मात्र सेभ गरी पछि पूरा गर्न सकिन्छ।
                       </div>
                     </div>
                     <div className="flex gap-2">
@@ -2079,7 +2069,15 @@ function Masters() {
                         type="button"
                         size="sm"
                         variant={form.home_available === false ? "default" : "outline"}
-                        onClick={() => setForm((prev) => ({ ...prev, home_available: false }))}
+                        onClick={() =>
+                          setForm((prev) => ({
+                            ...prev,
+                            home_available: false,
+                            plans: [],
+                            plan: "",
+                            plan_id: "",
+                          }))
+                        }
                         className={`font-bold ${
                           form.home_available === false
                             ? "bg-violet-600 text-white hover:bg-violet-700"
@@ -2092,156 +2090,844 @@ function Masters() {
                   </div>
                   {form.home_available === false && (
                     <div className="rounded-lg border border-violet-300 bg-violet-50 dark:bg-violet-950/40 dark:border-violet-800 px-3 py-2 text-xs font-medium text-violet-800 dark:text-violet-200">
-                      घरमा मानिस अनुपस्थित मोड: केवल <b>वडा, GPS, घरको फोटो</b> र सम्भव भएका विवरण मात्र भर्नुहोस्। नाम, फोन र योजना अर्को पटक भर्न मिल्नेछ (नक्सामा छुट्टै बैजनी रङमा देखिनेछ)।
+                      घरमा मानिस अनुपस्थित मोड: केवल <b>टोल/वडा, GPS, घरको फोटो, तल्ला</b> र सम्भव भएका विवरण मात्र भर्नुहोस्। नाम, फोन र योजना अर्को पटक भर्न मिल्नेछ (नक्सामा छुट्टै बैजनी रङमा देखिनेछ)।
                     </div>
                   )}
                 </div>
 
-                {/* Row 1: District and Municipality */}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-muted-foreground">
-                      जिल्ला (District)
-                    </label>
-                    <input
-                      aria-label="District"
-                      className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
-                      placeholder="उदा: सुर्खेत"
-                      value={form.district ?? ""}
-                      maxLength={80}
-                      onChange={(e) => setForm({ ...form, district: e.target.value })}
-                    />
+                {/* ══════ SECTION 1: TOLE & LOCATION IDENTIFICATION (MAP, GPS & AUTO DETAILS) ══════ */}
+                <div className="rounded-xl border-2 border-primary/25 bg-card p-4 space-y-4 shadow-2xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="inline-flex size-6 items-center justify-center rounded-full bg-primary text-xs font-black text-primary-foreground">
+                        १
+                      </span>
+                      <div>
+                        <h3 className="text-sm font-extrabold text-foreground flex items-center gap-1.5">
+                          <Compass className="size-4 text-primary" />
+                          <span>टोल र स्थान पहिचान (Tole & Location Identification)</span>
+                        </h3>
+                        <p className="text-[11px] text-muted-foreground">
+                          सुरुमा GPS ले लोकेसन खोज्छ र नजिकका टोल, वडा, नगरपालिका र जिल्ला स्वतः सुझाव/भरिदिन्छ।
+                        </p>
+                      </div>
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-semibold text-muted-foreground">
-                      नगरपालिका / गाउँपालिका (Municipality)
-                    </label>
-                    <SearchSelect
-                      className="mt-1"
-                      value={form.municipality ?? ""}
-                      allowClear
-                      onChange={(value) =>
-                        setForm((prev) => {
-                          const wardCount =
-                            MUNICIPALITIES.find((m) => m.name === value)?.wards ?? 16;
-                          const keepWard =
-                            value && Number(prev.ward || "0") <= wardCount ? prev.ward : "";
-                          const municipalityChanged =
-                            value && prev.municipality && value !== prev.municipality;
-                          const keepTole =
-                            value && prev.tole && !municipalityChanged
-                              ? prev.tole
-                              : "";
-                          return {
-                            ...prev,
-                            municipality: value,
-                            district: prev.district || SURKHET_DISTRICT,
-                            ward: keepWard,
-                            tole: keepTole,
-                          };
-                        })
-                      }
-                      options={[
-                        ...MUNICIPALITIES.map((m) => ({ value: m.name, label: m.name })),
-                        ...(form.municipality &&
-                        !MUNICIPALITIES.some((m) => m.name === form.municipality)
-                          ? [{ value: form.municipality, label: form.municipality }]
-                          : []),
-                      ]}
-                    />
-                  </div>
-                </div>
-
-                {/* Row 1b: Business Nature */}
-                <div>
-                  <label className="block text-xs font-semibold text-muted-foreground">
-                    व्यवसायको प्रकृति (Business Nature)
-                  </label>
-                  <select
-                    aria-label="Business Nature"
-                    className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
-                    value={form.nature ?? ""}
-                    onChange={(e) => setForm({ ...form, nature: e.target.value })}
-                  >
-                    <option value="">— छान्नुहोस् (Select nature) —</option>
-                    {BUSINESS_NATURES.map((n) => (
-                      <option key={n.label} value={n.label}>
-                        {n.emoji} {n.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                {/* Row 2: Ward and Card */}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-muted-foreground">
-                      वडा नं. (Ward) *
-                    </label>
-                    <SearchSelect
-                      className="mt-1"
-                      value={form.ward}
-                      allowClear
-                      onChange={(value) =>
-                        setForm((prev) => {
-                          const toleWard =
-                            value && prev.municipality
-                              ? findWardForTole(prev.municipality, prev.tole)
-                              : null;
-                          return {
-                            ...prev,
-                            ward: value,
-                            tole: toleWard && toleWard !== value ? "" : prev.tole,
-                          };
-                        })
-                      }
-                      options={getWardOptions(form.municipality ?? "")}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-muted-foreground">
-                      कार्ड नं. (Card Number)
-                    </label>
-                    <input
-                      aria-label="Card number"
-                      className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
-                      placeholder="स्वतः (खाली छोडे स्वतः बस्नेछ)"
-                      value={form.card}
-                      disabled={Boolean(editingCard)}
-                      onChange={(e) => setForm({ ...form, card: e.target.value })}
-                    />
-                    <span className="text-[11px] text-muted-foreground">
-                      {editingCard
-                        ? "कार्ड नं. परिवर्तन गर्न मिल्दैन।"
-                        : "खाली राखे क्रमैसँग ०००१, ०००२ स्वतः बस्नेछ।"}
-                    </span>
-                  </div>
-                </div>
-
-                {/* Row 3: Customer Name */}
-                <div>
-                  <label className="block text-xs font-semibold text-muted-foreground">
-                    फर्म/व्यक्ति श्री (Customer Name){form.home_available !== false ? " *" : " (थाहा भएमा / Optional)"}
-                  </label>
-                  <input
-                    aria-label="Name"
-                    className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
-                    placeholder={
-                      form.home_available === false
-                        ? "थाहा भए नाम लेख्नुहोस्, नत्र खाली छोड्नुहोस्..."
-                        : "उदा: राम बहादुर श्रेष्ठ वा हिमालयन ट्रेडर्स"
+                  {/* Interactive Map + Auto GPS Lookup */}
+                  <LocationMap
+                    latitude={form.latitude}
+                    longitude={form.longitude}
+                    accuracy={form.gps_accuracy}
+                    autoLocate={openModal && !editingCard && form.latitude == null && form.longitude == null}
+                    customerName={form.name}
+                    nature={form.nature}
+                    addressInfo={
+                      form.tole
+                        ? `${form.district ? form.district + ", " : ""}${form.municipality ? form.municipality + ", " : ""}Ward ${form.ward}, ${form.tole}`
+                        : ""
                     }
-                    value={form.name}
-                    maxLength={100}
-                    onChange={(e) => setForm({ ...form, name: e.target.value })}
+                    height="220px"
+                    onChange={({ latitude, longitude, accuracy, address }) => {
+                      if (address) setLastReverseAddress(address);
+                      const effectiveAddr = address ?? lastReverseAddress;
+                      setForm((prev) => {
+                        const next: Person = {
+                          ...prev,
+                          latitude,
+                          longitude,
+                          gps_accuracy: accuracy !== undefined ? accuracy : prev.gps_accuracy,
+                        };
+                        const inferred = suggestTolesFromGps({
+                          latitude,
+                          longitude,
+                          toles: toleMasterList,
+                          people: query.data?.people ?? [],
+                          reverseAddress: effectiveAddr,
+                          preferredMunicipality: locationManualRef.current
+                            ? prev.municipality
+                            : undefined,
+                          preferredWard: editingCard
+                            ? prev.ward
+                            : locationManualRef.current
+                              ? prev.ward
+                              : undefined,
+                          limit: 8,
+                        });
+
+                        if (!locationManualRef.current || !prev.district) {
+                          if (inferred.autoDetected.district) {
+                            next.district = inferred.autoDetected.district;
+                          } else if (address?.district) {
+                            next.district = address.district;
+                          }
+                        }
+                        if (!locationManualRef.current || !prev.municipality) {
+                          if (inferred.autoDetected.municipality) {
+                            next.municipality = inferred.autoDetected.municipality;
+                          } else if (address?.municipality) {
+                            next.municipality = address.municipality;
+                          }
+                        }
+                        if (!editingCard && (!locationManualRef.current || !prev.ward)) {
+                          if (inferred.autoDetected.ward) {
+                            next.ward = inferred.autoDetected.ward;
+                          } else if (address?.ward) {
+                            next.ward = address.ward;
+                          }
+                        }
+                        if (!toleManualRef.current || !prev.tole) {
+                          if (inferred.autoDetected.tole) {
+                            const topMatch = inferred.suggestions[0]?.tole;
+                            if (!editingCard || !topMatch || topMatch.ward === prev.ward) {
+                              next.tole = inferred.autoDetected.tole;
+                              if (topMatch?.district) next.district = topMatch.district;
+                              if (topMatch?.municipality) next.municipality = topMatch.municipality;
+                              if (!editingCard && topMatch?.ward) next.ward = topMatch.ward;
+                            }
+                          }
+                        }
+                        if (address?.full_address && (!prev.full_address || !locationManualRef.current)) {
+                          next.full_address = address.full_address;
+                        }
+                        return next;
+                      });
+                    }}
                   />
+
+                  {/* Possible Toles Suggested from GPS & Tole Master */}
+                  {gpsInference.suggestions.length > 0 && (
+                    <div className="rounded-lg border border-primary/25 bg-primary/5 p-3 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-extrabold text-foreground flex items-center gap-1.5">
+                          <LocateFixed className="size-3.5 text-primary" />
+                          <span>GPS बाट सम्भावित टोलहरू (Possible Toles)</span>
+                        </span>
+                        <span className="text-[10px] font-semibold text-muted-foreground">
+                          ट्याप गर्दा टोल, वडा, पालिका र जिल्ला स्वतः भरिन्छ
+                        </span>
+                      </div>
+
+                      <div className="grid gap-2 sm:grid-cols-2">
+                        {gpsInference.suggestions.map((s) => {
+                          const isSelected =
+                            (form.tole || "").trim() === s.tole.tole.trim() &&
+                            (!s.tole.ward || form.ward === s.tole.ward);
+                          return (
+                            <button
+                              key={`${s.tole.municipality}-${s.tole.ward}-${s.tole.tole}`}
+                              type="button"
+                              onClick={() => {
+                                toleManualRef.current = true;
+                                locationManualRef.current = true;
+                                setForm((prev) => ({
+                                  ...prev,
+                                  district: s.tole.district || prev.district || SURKHET_DISTRICT,
+                                  municipality: s.tole.municipality || prev.municipality || "",
+                                  ward: editingCard ? prev.ward : s.tole.ward || prev.ward,
+                                  tole: s.tole.tole,
+                                }));
+                              }}
+                              className={`text-left rounded-lg border p-2.5 transition-all ${
+                                isSelected
+                                  ? "border-primary bg-primary/10 ring-1 ring-primary"
+                                  : "border-border bg-card hover:border-primary/50 hover:bg-accent/50"
+                              }`}
+                            >
+                              <div className="flex items-start justify-between gap-1.5">
+                                <div className="min-w-0">
+                                  <div className="text-xs font-extrabold text-foreground flex items-center gap-1 truncate">
+                                    {isSelected && <Check className="size-3.5 text-primary shrink-0" />}
+                                    <span className="truncate">{s.tole.tole}</span>
+                                  </div>
+                                  <div className="mt-0.5 text-[10px] font-semibold text-muted-foreground">
+                                    वडा {np(s.tole.ward)} • {s.tole.municipality || "—"}
+                                  </div>
+                                </div>
+                                <span
+                                  className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                                    s.confidence === "high"
+                                      ? "bg-success/15 text-success"
+                                      : s.confidence === "medium"
+                                        ? "bg-info/15 text-info"
+                                        : "bg-muted text-muted-foreground"
+                                  }`}
+                                >
+                                  {s.distanceMeters !== null ? formatDistance(s.distanceMeters) : `वडा ${np(s.tole.ward)}`}
+                                </span>
+                              </div>
+
+                              <div className="mt-1.5 flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px] text-muted-foreground">
+                                <span>{s.reason}</span>
+                                {s.tole.chairperson && (
+                                  <span className="font-semibold text-foreground/80">
+                                    अध्यक्ष: {s.tole.chairperson}
+                                  </span>
+                                )}
+                                {s.tole.phone && <span>📞 {s.tole.phone}</span>}
+                                {s.tole.landmark && <span>📍 {s.tole.landmark}</span>}
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Auto-filled District, Municipality, Ward & Tole Fields */}
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-xs font-semibold text-muted-foreground">
+                        जिल्ला (District)
+                      </label>
+                      <input
+                        aria-label="District"
+                        className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
+                        placeholder="स्वतः (उदा: सुर्खेत)"
+                        value={form.district ?? ""}
+                        maxLength={80}
+                        onChange={(e) => {
+                          locationManualRef.current = true;
+                          setForm({ ...form, district: e.target.value });
+                        }}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-muted-foreground">
+                        नगरपालिका / गाउँपालिका (Municipality)
+                      </label>
+                      <SearchSelect
+                        className="mt-1"
+                        value={normalizeMunicipalityName(form.municipality) || form.municipality || ""}
+                        allowClear
+                        onChange={(value) => {
+                          locationManualRef.current = true;
+                          const normVal = normalizeMunicipalityName(value) || value;
+                          setForm((prev) => {
+                            const wardCount =
+                              MUNICIPALITIES.find((m) => m.name === normVal)?.wards ?? 16;
+                            const keepWard =
+                              normVal && Number(prev.ward || "0") <= wardCount ? prev.ward : "";
+                            const prevNorm = normalizeMunicipalityName(prev.municipality);
+                            const municipalityChanged =
+                              normVal && prevNorm && normVal !== prevNorm;
+                            const keepTole =
+                              normVal && prev.tole && !municipalityChanged ? prev.tole : "";
+                            return {
+                              ...prev,
+                              municipality: normVal,
+                              district: prev.district || SURKHET_DISTRICT,
+                              ward: editingCard ? prev.ward : keepWard,
+                              tole: keepTole,
+                            };
+                          });
+                        }}
+                        options={[
+                          ...MUNICIPALITIES.map((m) => ({ value: m.name, label: m.name })),
+                          ...(form.municipality &&
+                          !MUNICIPALITIES.some(
+                            (m) => m.name === normalizeMunicipalityName(form.municipality),
+                          )
+                            ? [{ value: form.municipality, label: form.municipality }]
+                            : []),
+                        ]}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-xs font-semibold text-muted-foreground">
+                        वडा नं. (Ward) *
+                      </label>
+                      <SearchSelect
+                        className="mt-1"
+                        value={form.ward}
+                        allowClear
+                        onChange={(value) => {
+                          locationManualRef.current = true;
+                          setForm((prev) => {
+                            const toleWard =
+                              value && prev.municipality
+                                ? findWardForTole(prev.municipality, prev.tole)
+                                : null;
+                            return {
+                              ...prev,
+                              ward: value,
+                              tole: toleWard && toleWard !== value ? "" : prev.tole,
+                            };
+                          });
+                        }}
+                        options={getWardOptions(form.municipality ?? "")}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-muted-foreground">
+                        टोल (Tole){form.home_available !== false ? " *" : " (थाहा भएमा / Optional)"}
+                      </label>
+                      <SearchSelect
+                        className="mt-1"
+                        value={form.tole}
+                        allowClear
+                        onChange={(value) => {
+                          toleManualRef.current = Boolean(value);
+                          setForm((prev) => {
+                            const next = { ...prev, tole: value };
+                            if (!value) return next;
+                            const prevNormMuni = normalizeMunicipalityName(prev.municipality);
+                            const tmMatch =
+                              toleMasterList.find(
+                                (t) =>
+                                  (t.tole || "").trim() === value &&
+                                  (!prevNormMuni ||
+                                    normalizeMunicipalityName(t.municipality) === prevNormMuni) &&
+                                  (!prev.ward || (t.ward || "").trim() === prev.ward.trim()),
+                              ) ?? toleMasterList.find((t) => (t.tole || "").trim() === value);
+                            if (tmMatch) {
+                              if (tmMatch.district) next.district = tmMatch.district;
+                              if (tmMatch.municipality) {
+                                next.municipality =
+                                  normalizeMunicipalityName(tmMatch.municipality) ||
+                                  tmMatch.municipality;
+                              }
+                              if (!editingCard && tmMatch.ward) next.ward = tmMatch.ward;
+                              return next;
+                            }
+                            const municipality =
+                              (prevNormMuni &&
+                                findWardForTole(prevNormMuni, value) &&
+                                prevNormMuni) ||
+                              findMunicipalityForTole(value);
+                            if (municipality) {
+                              next.municipality = municipality;
+                              next.district = prev.district || SURKHET_DISTRICT;
+                              const ward = findWardForTole(municipality, value);
+                              if (!editingCard && ward) next.ward = ward;
+                            }
+                            return next;
+                          });
+                        }}
+                        options={(() => {
+                          if (filteredWardMasterToles.length > 0) {
+                            return Array.from(
+                              new Map(
+                                filteredWardMasterToles.map((t) => [
+                                  (t.tole || "").trim(),
+                                  {
+                                    value: (t.tole || "").trim(),
+                                    label: form.ward
+                                      ? (t.tole || "").trim()
+                                      : `${(t.tole || "").trim()} (वडा ${t.ward})`,
+                                  },
+                                ]),
+                              ).values(),
+                            );
+                          }
+                          const normMuni = normalizeMunicipalityName(form.municipality);
+                          return [
+                            ...new Map(
+                              [
+                                ...getToleOptions(normMuni ?? "", form.ward),
+                                ...(query.data?.people ?? [])
+                                  .filter(
+                                    (p) =>
+                                      p.tole &&
+                                      p.tole !== "अज्ञात" &&
+                                      (!normMuni ||
+                                        normalizeMunicipalityName(p.municipality) === normMuni) &&
+                                      (!form.ward || p.ward === form.ward),
+                                  )
+                                  .map((p) => ({ value: p.tole, label: p.tole })),
+                                ...(form.tole ? [{ value: form.tole, label: form.tole }] : []),
+                              ].map((o) => [o.value, o]),
+                            ).values(),
+                          ];
+                        })()}
+                      />
+                    </div>
+                  </div>
+
+                  {selectedToleInfo && (
+                    <div className="rounded-lg border border-success/30 bg-success/5 px-3 py-2 text-[11px] flex flex-wrap items-center gap-x-4 gap-y-1">
+                      <span className="font-bold text-success">✓ टोल विवरण: {selectedToleInfo.tole}</span>
+                      {selectedToleInfo.chairperson && (
+                        <span>अध्यक्ष: <b>{selectedToleInfo.chairperson}</b></span>
+                      )}
+                      {selectedToleInfo.phone && <span>फोन: <b>{selectedToleInfo.phone}</b></span>}
+                      {selectedToleInfo.landmark && <span>स्थान: {selectedToleInfo.landmark}</span>}
+                    </div>
+                  )}
+
+                  {/* Full Address */}
+                  <div>
+                    <label className="block text-xs font-semibold text-muted-foreground">
+                      विस्तृत ठेगाना (Full Address){" "}
+                      <span className="font-normal text-muted-foreground">(स्वतः / ऐच्छिक)</span>
+                    </label>
+                    <input
+                      aria-label="Full Address"
+                      className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
+                      placeholder="उदा: खोर्के लाइन, घर नं. १२"
+                      maxLength={200}
+                      value={form.full_address ?? ""}
+                      onChange={(e) => {
+                        locationManualRef.current = true;
+                        setForm({ ...form, full_address: e.target.value });
+                      }}
+                    />
+                  </div>
                 </div>
 
+                {/* ══════ SECTION 2: CUSTOMER & BUSINESS DETAILS ══════ */}
+                <div className="rounded-xl border bg-card p-4 space-y-3.5 shadow-2xs">
+                  <div className="flex items-center gap-2 border-b pb-2">
+                    <span className="inline-flex size-6 items-center justify-center rounded-full bg-primary/15 text-xs font-black text-primary">
+                      २
+                    </span>
+                    <h3 className="text-sm font-extrabold text-foreground flex items-center gap-1.5">
+                      <User className="size-4 text-primary" />
+                      <span>ग्राहक तथा व्यवसाय विवरण (Customer & Business Details)</span>
+                    </h3>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className="block text-xs font-semibold text-muted-foreground">
+                        कार्ड नं. (Card Number)
+                      </label>
+                      <input
+                        aria-label="Card number"
+                        className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
+                        placeholder="स्वतः (खाली छोडे स्वतः बस्नेछ)"
+                        value={form.card}
+                        disabled={Boolean(editingCard)}
+                        onChange={(e) => setForm({ ...form, card: e.target.value })}
+                      />
+                      <span className="text-[11px] text-muted-foreground">
+                        {editingCard
+                          ? "कार्ड नं. परिवर्तन गर्न मिल्दैन।"
+                          : "खाली राखे क्रमैसँग ०००१, ०००२ स्वतः बस्नेछ।"}
+                      </span>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-muted-foreground">
+                        फर्म/व्यक्ति श्री (Customer Name)
+                        {form.home_available !== false ? " *" : " (थाहा भएमा / Optional)"}
+                      </label>
+                      <input
+                        aria-label="Name"
+                        className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
+                        placeholder={
+                          form.home_available === false
+                            ? "थाहा भए नाम लेख्नुहोस्, नत्र खाली छोड्नुहोस्..."
+                            : "उदा: राम बहादुर श्रेष्ठ वा हिमालयन ट्रेडर्स"
+                        }
+                        value={form.name}
+                        maxLength={100}
+                        onChange={(e) => setForm({ ...form, name: e.target.value })}
+                      />
+                    </div>
+                  </div>
+
+                  {form.home_available !== false && (
+                    <>
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <label className="block text-xs font-semibold text-muted-foreground">
+                            सम्पर्क नं. (Phone Number)
+                          </label>
+                          <input
+                            aria-label="Phone"
+                            className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
+                            placeholder="९८xxxxxxxx (१० अंक)"
+                            inputMode="numeric"
+                            maxLength={10}
+                            value={form.phone}
+                            onChange={(e) =>
+                              setForm({ ...form, phone: e.target.value.replace(/\D/g, "") })
+                            }
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-muted-foreground">
+                            इमेल ठेगाना (Email Address){" "}
+                            <span className="font-normal text-muted-foreground">
+                              (वैकल्पिक / Optional)
+                            </span>
+                          </label>
+                          <input
+                            aria-label="Email"
+                            type="email"
+                            className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
+                            placeholder="उदा: user@example.com"
+                            maxLength={120}
+                            value={form.email ?? ""}
+                            onChange={(e) => setForm({ ...form, email: e.target.value })}
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        <div>
+                          <label className="block text-xs font-semibold text-muted-foreground">
+                            व्यवसायको प्रकृति (Business Nature)
+                          </label>
+                          <select
+                            aria-label="Business Nature"
+                            className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
+                            value={form.nature ?? ""}
+                            onChange={(e) => setForm({ ...form, nature: e.target.value })}
+                          >
+                            <option value="">— छान्नुहोस् (Select nature) —</option>
+                            {BUSINESS_NATURES.map((n) => (
+                              <option key={n.label} value={n.label}>
+                                {n.emoji} {n.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label className="block text-xs font-semibold text-muted-foreground">
+                            प्यान नं. (PAN Number){" "}
+                            <span className="font-normal text-muted-foreground">
+                              (वैकल्पिक / Optional)
+                            </span>
+                          </label>
+                          <div className="mt-1 flex gap-1.5">
+                            <input
+                              aria-label="PAN Number"
+                              className="w-full rounded border bg-background px-3 py-2 text-sm font-mono text-foreground"
+                              placeholder="उदा: 601234567"
+                              maxLength={20}
+                              value={form.pan ?? ""}
+                              onChange={(e) => setForm({ ...form, pan: e.target.value })}
+                            />
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="shrink-0 gap-1 text-xs font-bold"
+                              onClick={() =>
+                                openIrdPanSearch(form.pan || "", (msg) => {
+                                  setPanToast(msg);
+                                  setTimeout(() => setPanToast(null), 5000);
+                                })
+                              }
+                              title="PAN कपी गरी IRD पोर्टलमा खोज्नुहोस्"
+                            >
+                              <ExternalLink className="size-3.5" />
+                              <span>Search PAN</span>
+                            </Button>
+                          </div>
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                {/* ══════ SECTION 3: HOME PHOTO & FLOOR / HOUSE DETAILS (ALREADY DEFINED) ══════ */}
+                <div className="rounded-xl border bg-card p-4 space-y-4 shadow-2xs">
+                  <div className="flex items-center gap-2 border-b pb-2">
+                    <span className="inline-flex size-6 items-center justify-center rounded-full bg-primary/15 text-xs font-black text-primary">
+                      ३
+                    </span>
+                    <div>
+                      <h3 className="text-sm font-extrabold text-foreground flex items-center gap-1.5">
+                        <Home className="size-4 text-primary" />
+                        <span>घरको फोटो र तल्ला / कोठा विवरण (Home Photo & Floor Details)</span>
+                      </h3>
+                      <p className="text-[11px] text-muted-foreground">
+                        घरको बाहिरी फोटो, तल्ला संख्या, क्षेत्रफल, कोठा विवरण र घरधनी छान्नुहोस्।
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Home / Locality Photo Capture */}
+                  <div className="rounded-lg border bg-accent/20 p-3">
+                    <div className="mb-2">
+                      <label className="block text-xs font-bold text-foreground">
+                        🏘️ टोल/घरको फोटो (Home / Locality Photo){" "}
+                        <span className="font-normal text-muted-foreground">(वैकल्पिक)</span>
+                      </label>
+                      <p className="text-[11px] text-muted-foreground">
+                        क्यामेराबाट फोटो क्लिक गर्नुहोस् वा ग्यालरीबाट छान्नुहोस्। ग्राहक नक्सा हेराइमा देखाइनेछ।
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="default"
+                        size="sm"
+                        className="gap-1.5 text-xs"
+                        onClick={openCamera}
+                        disabled={photoBusy || camOpening}
+                      >
+                        <Camera className="size-3.5" /> फोटो क्लिक गर्नुहोस्
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="gap-1.5 text-xs"
+                        onClick={() => galleryInputRef.current?.click()}
+                        disabled={photoBusy}
+                      >
+                        <ImagePlus className="size-3.5" /> ग्यालरीबाट छान्नुहोस्
+                      </Button>
+                      {form.locality_photo && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="gap-1.5 text-xs text-destructive hover:text-destructive"
+                          onClick={removePhoto}
+                          disabled={photoBusy}
+                        >
+                          <Trash2 className="size-3.5" /> फोटो हटाउनुहोस्
+                        </Button>
+                      )}
+                      {/* Native OS camera — capture attribute opens the camera directly on mobile */}
+                      <input
+                        ref={cameraInputRef}
+                        type="file"
+                        accept="image/*"
+                        capture="environment"
+                        aria-label="Locality photo camera capture"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = "";
+                          if (file) void handlePhotoFile(file);
+                        }}
+                      />
+                      {/* Gallery picker — no capture attribute so it opens the file/gallery chooser */}
+                      <input
+                        ref={galleryInputRef}
+                        type="file"
+                        accept="image/*"
+                        aria-label="Locality photo gallery picker"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0];
+                          e.target.value = "";
+                          if (file) void handlePhotoFile(file);
+                        }}
+                      />
+                    </div>
+                    {camOpening && (
+                      <p className="mt-2 text-xs text-warning" role="status">
+                        क्यामेरा खुल्दैछ… (केही सेकेन्ड लाग्न सक्छ)
+                      </p>
+                    )}
+                    {photoBusy && (
+                      <p className="mt-2 text-xs text-warning" role="status">
+                        फोटो प्रशोधन गरी अपलोड हुँदैछ… (ठूलो फोटोमा केही सेकेन्ड लाग्न सक्छ)
+                      </p>
+                    )}
+                    {photoErr && (
+                      <p className="mt-2 text-xs text-destructive" role="alert">
+                        {photoErr}
+                      </p>
+                    )}
+                    {form.locality_photo && (
+                      <div className="mt-2">
+                        <PhotoLightbox
+                          src={formPhotoSrc}
+                          alt="टोल/घरको फोटो"
+                          className="w-full max-w-md"
+                        />
+                        {shownPhotoKb !== null && (
+                          <p className="mt-1 text-[11px] font-semibold text-muted-foreground">
+                            फोटो साइज: {shownPhotoKb} KB (स्वतः २० KB भन्दा कम)
+                          </p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* House / Floor / Room Description */}
+                  <div>
+                    <label
+                      htmlFor="place-detail"
+                      className="block text-xs font-bold text-foreground"
+                    >
+                      🏠 घर / तल्ला / कोठा विवरण (House / Floor / Room detail)
+                    </label>
+                    <input
+                      id="place-detail"
+                      type="text"
+                      value={form.place_detail || ""}
+                      onChange={(e) =>
+                        setForm((prev) => ({ ...prev, place_detail: e.target.value.slice(0, 200) }))
+                      }
+                      placeholder="जस्तै: पहिलो गेटबाट भित्री घर, दोस्रो तला, बायाँपट्टि कोठा नं. ४"
+                      className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground/60"
+                    />
+                  </div>
+
+                  {/* Floor Count + Area + Rooms (Floors shown in both modes; extra room/ghardhani details when home is available) */}
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                    <div>
+                      <label
+                        htmlFor="no-of-floors"
+                        className="block text-xs font-semibold text-muted-foreground"
+                      >
+                        तल्ला संख्या (No. of Floors)
+                      </label>
+                      <input
+                        id="no-of-floors"
+                        type="number"
+                        min={0}
+                        step="1"
+                        value={form.no_of_floors ?? ""}
+                        onChange={(e) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            no_of_floors: e.target.value === "" ? null : Number(e.target.value),
+                          }))
+                        }
+                        placeholder="उदा: 2"
+                        className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
+                      />
+                    </div>
+                    {form.home_available !== false && (
+                      <>
+                        <div>
+                          <label
+                            htmlFor="home-area-sqft"
+                            className="block text-xs font-semibold text-muted-foreground"
+                          >
+                            घर क्षेत्रफल (व.फि.) (Sq ft)
+                          </label>
+                          <input
+                            id="home-area-sqft"
+                            type="number"
+                            min={0}
+                            step="any"
+                            value={form.home_area_sqft ?? ""}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                home_area_sqft:
+                                  e.target.value === "" ? null : Number(e.target.value),
+                              }))
+                            }
+                            placeholder="उदा: 1200"
+                            className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="no-of-rooms"
+                            className="block text-xs font-semibold text-muted-foreground"
+                          >
+                            कोठा संख्या (No. of Rooms)
+                          </label>
+                          <input
+                            id="no-of-rooms"
+                            type="number"
+                            min={0}
+                            step="1"
+                            value={form.no_of_rooms ?? ""}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                no_of_rooms:
+                                  e.target.value === "" ? null : Number(e.target.value),
+                              }))
+                            }
+                            placeholder="उदा: 6"
+                            className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
+                          />
+                        </div>
+                        <div>
+                          <label
+                            htmlFor="no-of-rental-rooms"
+                            className="block text-xs font-semibold text-muted-foreground"
+                          >
+                            भाडा कोठा संख्या (Rental Rooms)
+                          </label>
+                          <input
+                            id="no-of-rental-rooms"
+                            type="number"
+                            min={0}
+                            step="1"
+                            value={form.no_of_rental_rooms ?? ""}
+                            onChange={(e) =>
+                              setForm((prev) => ({
+                                ...prev,
+                                no_of_rental_rooms:
+                                  e.target.value === "" ? null : Number(e.target.value),
+                              }))
+                            }
+                            placeholder="उदा: 2"
+                            className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
+                          />
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {form.home_available !== false && (
+                    <div>
+                      <label
+                        htmlFor="ghardhani-ref"
+                        className="block text-xs font-bold text-foreground"
+                      >
+                        🧑‍💼 घरधनीको नाम (House Owner / Ghardhani){" "}
+                        <span className="font-normal text-muted-foreground">
+                          (वैकल्पिक — ग्राहक मास्टरबाट छान्नुहोस् / Optional — from People Master)
+                        </span>
+                      </label>
+                      <SearchSelect
+                        id="ghardhani-ref"
+                        className="mt-1"
+                        value={form.ghardhani_ref || ""}
+                        onChange={(ref) => {
+                          if (!ref) {
+                            setForm((prev) => ({ ...prev, ghardhani_ref: "", ghardhani_name: "" }));
+                            return;
+                          }
+                          const [gWard, gCard] = ref.split(":");
+                          const ghardhani = (query.data?.people ?? []).find(
+                            (p) => p.ward === gWard && p.card === gCard,
+                          );
+                          setForm((prev) => ({
+                            ...prev,
+                            ghardhani_ref: ref,
+                            ghardhani_name: ghardhani?.name || prev.ghardhani_name || "",
+                          }));
+                        }}
+                        options={ghardhaniOptions}
+                      />
+                      {form.ghardhani_name && (
+                        <p className="mt-1 text-[11px] text-muted-foreground">
+                          घरधनी: {form.ghardhani_name}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* ══════ SECTION 4: SERVICE PLANS & DUES ══════ */}
                 {form.home_available !== false && (
-                  <>
-                {/* Row 4: Plan and Joining Date */}
+                  <div className="rounded-xl border bg-card p-4 space-y-4 shadow-2xs">
+                    <div className="flex items-center gap-2 border-b pb-2">
+                      <span className="inline-flex size-6 items-center justify-center rounded-full bg-primary/15 text-xs font-black text-primary">
+                        ४
+                      </span>
+                      <h3 className="text-sm font-extrabold text-foreground flex items-center gap-1.5">
+                        <Layers className="size-4 text-primary" />
+                        <span>सेवा योजना र बक्यौता (Service Plan & Dues Section)</span>
+                      </h3>
+                    </div>
+
+                {/* Subscribed Plans and Joining Date */}
                 <div className="space-y-3 rounded-lg border bg-muted/20 p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
                     <div>
@@ -2254,26 +2940,14 @@ function Masters() {
                       </span>
                     </div>
                     {isAdmin && (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => setIsCreatingPlan(!isCreatingPlan)}
-                          className="text-xs font-semibold text-primary hover:underline flex items-center gap-1"
-                        >
-                          <Plus className="size-3.5" />{" "}
-                          {isCreatingPlan
-                            ? "रद्द (फिर्ता हुनुहोस्)"
-                            : "Plan Master मा नयाँ योजना थप्ने"}
-                        </button>
-                        <Link
-                          to="/plans"
-                          target="_blank"
-                          className="text-xs text-muted-foreground hover:underline flex items-center gap-1"
-                          title="Plan Master पृष्ठ"
-                        >
-                          <Layers className="size-3.5" />
-                        </Link>
-                      </div>
+                      <Link
+                        to="/plans"
+                        target="_blank"
+                        className="text-xs text-muted-foreground hover:underline flex items-center gap-1"
+                        title="Plan Master पृष्ठ"
+                      >
+                        <Layers className="size-3.5" />
+                      </Link>
                     )}
                   </div>
 
@@ -2373,190 +3047,38 @@ function Masters() {
                   </div>
 
                   {/* Add Another Plan Dropdown */}
-                  {!isCreatingPlan && (
-                    <div className="flex items-center gap-2 pt-1">
-                      <SearchSelect
-                        className={
-                          "flex-1 " +
-                          ((form.plans?.length || 0) === 0
-                            ? "[&_button]:border-warning/40 [&_button]:bg-warning/10 [&_button]:font-semibold [&_button]:text-warning"
-                            : "")
-                        }
-                        value=""
-                        placeholder={
-                          (form.plans?.length || 0) === 0
-                            ? "कृपया योजना छान्नुहोस् (Please Select a Plan)…"
-                            : "+ अर्को योजना थप्नुहोस् (Add Another Plan from Master)..."
-                        }
-                        emptyLabel={
-                          (form.plans?.length || 0) === 0
-                            ? "कृपया योजना छान्नुहोस् (Please Select a Plan)…"
-                            : "+ अर्को योजना थप्नुहोस् (Add Another Plan from Master)..."
-                        }
-                        onChange={(val) => {
-                          if (!val) return;
-                          if (val === "__add_new__") {
-                            setIsCreatingPlan(true);
-                          } else {
-                            const matched = plans.find((p) => p.id === val);
-                            if (matched) addPlanToCustomer(matched);
-                          }
-                        }}
-                        options={[
-                          ...plans
-                            .filter((p) => p.is_active !== false)
-                            .map((sp) => ({
-                              value: sp.id,
-                              label: `+ ${sp.name} — रु. ${sp.chargeable_amount.toLocaleString("en-IN")} / ${sp.uom || "महिना"} (${sp.trips ?? sp.no_of_trips ?? 1} ट्रिप)`,
-                            })),
-                          {
-                            value: "__add_new__",
-                            label: "+ नयाँ योजना दर्ता गर्ने (Add New Plan in Master)...",
-                          },
-                        ]}
-                      />
-                    </div>
-                  )}
-
-                  {/* Inline New Plan Creator */}
-                  {isCreatingPlan && (
-                    <div className="rounded-lg border border-primary/40 bg-primary/5 p-3 space-y-2.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-primary flex items-center gap-1">
-                          <Layers className="size-3.5" /> Plan Master मा नयाँ योजना दर्ता
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setIsCreatingPlan(false)}
-                          className="text-[11px] text-muted-foreground hover:text-foreground"
-                        >
-                          रद्द
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                        <div>
-                          <label className="block text-[11px] font-semibold text-foreground">
-                            योजनाको नाम (Plan Name) *
-                          </label>
-                          <input
-                            className="mt-1 w-full rounded border bg-background px-2.5 py-1.5 text-xs text-foreground"
-                            placeholder="उदा: पसल / ग्यारेज / वर्कशप"
-                            value={newPlanForm.name}
-                            onChange={(e) =>
-                              setNewPlanForm({ ...newPlanForm, name: e.target.value })
-                            }
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-semibold text-foreground">
-                            मापन इकाई (UOM) *
-                          </label>
-                          <select
-                            className="mt-1 w-full rounded border bg-background px-2.5 py-1.5 text-xs text-foreground"
-                            value={newPlanForm.uom}
-                            onChange={(e) =>
-                              setNewPlanForm({ ...newPlanForm, uom: e.target.value })
-                            }
-                          >
-                            <option value="महिना (Month)">महिना (Month)</option>
-                            <option value="ट्रिप (Trip)">ट्रिप (Trip)</option>
-                            <option value="घर/युनिट (House/Unit)">घर/युनिट (House/Unit)</option>
-                            <option value="कोठा/फ्ल्याट (Room/Flat)">
-                              कोठा/फ्ल्याट (Room/Flat)
-                            </option>
-                            <option value="के.जी./टन (Kg/Ton)">के.जी./टन (Kg/Ton)</option>
-                            <option value="संख्या (Pcs)">संख्या (Pcs)</option>
-                            <option value="वार्षिक (Annual)">वार्षिक (Annual)</option>
-                          </select>
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-semibold text-foreground">
-                            ट्रिप संख्या (Trips) *
-                          </label>
-                          <input
-                            type="number"
-                            min={1}
-                            className="mt-1 w-full rounded border bg-background px-2.5 py-1.5 text-xs text-foreground font-mono"
-                            value={newPlanForm.trips ?? 1}
-                            onChange={(e) => {
-                              const t = Math.max(1, Number(e.target.value) || 1);
-                              setNewPlanForm({ ...newPlanForm, trips: t, no_of_trips: t });
-                            }}
-                          />
-                        </div>
-                      </div>
-
-                      <div className="grid grid-cols-3 gap-2">
-                        <div>
-                          <label className="block text-[10px] font-semibold text-muted-foreground">
-                            प्रति इकाई दर / रकम *
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            className="mt-0.5 w-full rounded border bg-background px-2 py-1 text-xs text-foreground"
-                            placeholder="700"
-                            value={newPlanForm.amount || ""}
-                            onChange={(e) => {
-                              const amt = Number(e.target.value) || 0;
-                              setNewPlanForm({
-                                ...newPlanForm,
-                                amount: amt,
-                                rate: amt,
-                                chargeable_amount: Math.max(0, amt - (newPlanForm.incentive || 0)),
-                              });
-                            }}
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[10px] font-semibold text-muted-foreground">
-                            छूट (Incentive)
-                          </label>
-                          <input
-                            type="number"
-                            min={0}
-                            className="mt-0.5 w-full rounded border bg-background px-2 py-1 text-xs text-foreground"
-                            placeholder="0"
-                            value={newPlanForm.incentive || ""}
-                            onChange={(e) => {
-                              const inc = Number(e.target.value) || 0;
-                              setNewPlanForm({
-                                ...newPlanForm,
-                                incentive: inc,
-                                chargeable_amount: Math.max(0, (newPlanForm.amount || 0) - inc),
-                              });
-                            }}
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[10px] font-semibold text-primary">
-                            लागू शुल्क (Net)
-                          </label>
-                          <div className="mt-0.5 rounded border border-primary/20 bg-primary/10 px-2 py-1 text-xs font-bold text-primary">
-                            रु.{" "}
-                            {Math.max(0, (newPlanForm.amount || 0) - (newPlanForm.incentive || 0))}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex justify-end pt-1">
-                        <Button
-                          type="button"
-                          size="sm"
-                          className="h-7 text-xs font-semibold gap-1"
-                          disabled={
-                            savingPlan || !newPlanForm.name.trim() || newPlanForm.amount <= 0
-                          }
-                          onClick={handleQuickSavePlan}
-                        >
-                          {savingPlan
-                            ? "सुरक्षित हुँदैछ..."
-                            : "Plan Master मा थप्नुहोस् र ग्राहकमा जोड्नुहोस्"}
-                        </Button>
-                      </div>
-                    </div>
-                  )}
+                  <div className="flex items-center gap-2 pt-1">
+                    <SearchSelect
+                      className={
+                        "flex-1 " +
+                        ((form.plans?.length || 0) === 0
+                          ? "[&_button]:border-warning/40 [&_button]:bg-warning/10 [&_button]:font-semibold [&_button]:text-warning"
+                          : "")
+                      }
+                      value=""
+                      placeholder={
+                        (form.plans?.length || 0) === 0
+                          ? "कृपया योजना छान्नुहोस् (Please Select a Plan)…"
+                          : "+ अर्को योजना थप्नुहोस् (Add Another Plan from Master)..."
+                      }
+                      emptyLabel={
+                        (form.plans?.length || 0) === 0
+                          ? "कृपया योजना छान्नुहोस् (Please Select a Plan)…"
+                          : "+ अर्को योजना थप्नुहोस् (Add Another Plan from Master)..."
+                      }
+                      onChange={(val) => {
+                        if (!val) return;
+                        const matched = plans.find((p) => p.id === val);
+                        if (matched) addPlanToCustomer(matched);
+                      }}
+                      options={plans
+                        .filter((p) => p.is_active !== false)
+                        .map((sp) => ({
+                          value: sp.id,
+                          label: `+ ${sp.name} — रु. ${sp.chargeable_amount.toLocaleString("en-IN")} / ${sp.uom || "महिना"} (${sp.trips ?? sp.no_of_trips ?? 1} ट्रिप)`,
+                        }))}
+                    />
+                  </div>
 
                   {/* Total Rate & Joining Date */}
                   <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 pt-2 border-t">
@@ -2593,8 +3115,7 @@ function Masters() {
                   </div>
                 </div>
 
-                {/* ══════ Row 4.5: OPENING DUES + AUTO DUE BOX ══════ */}
-                {/* Opening Dues — for pre-2083-04-01 customers */}
+                {/* Opening Balance Dues — for pre-2083-04-01 customers */}
                 <div className="rounded-xl border-2 border-warning/30 bg-warning/10 p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-warning/20 pb-2.5">
                     <div className="flex items-center gap-2">
@@ -2730,7 +3251,7 @@ function Masters() {
                   </p>
                 </div>
 
-                {/* ══════ Auto-calculated dues (only for 2083-04-01 onwards) ══════ */}
+                {/* Auto-calculated dues (only for 2083-04-01 onwards) */}
                 <div className="rounded-xl border-2 border-primary/25 bg-primary/5 p-4 space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/10 pb-2.5">
                     <div className="flex items-center gap-2">
@@ -2826,506 +3347,8 @@ function Masters() {
                     )}
                   </div>
                 </div>
-                  </>
+                  </div>
                 )}
-
-                {/* Row 5: Tole and Phone */}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-muted-foreground">
-                      टोल (Tole){form.home_available !== false ? " *" : " (थाहा भएमा / Optional)"}
-                    </label>
-                    <SearchSelect
-                      className="mt-1"
-                      value={form.tole}
-                      allowClear
-                      onChange={(value) =>
-                        setForm((prev) => {
-                          const next = { ...prev, tole: value };
-                          if (!value) return next;
-                          const municipality =
-                            (prev.municipality &&
-                              findWardForTole(prev.municipality, value) &&
-                              prev.municipality) ||
-                            findMunicipalityForTole(value);
-                          if (municipality) {
-                            next.municipality = municipality;
-                            next.district = prev.district || SURKHET_DISTRICT;
-                            const ward = findWardForTole(municipality, value);
-                            if (ward) next.ward = ward;
-                          }
-                          return next;
-                        })
-                      }
-                      options={[
-                        ...new Map(
-                          [
-                            ...getToleOptions(form.municipality ?? "", form.ward),
-                            ...(query.data?.people ?? [])
-                              .filter(
-                                (p) =>
-                                  p.tole &&
-                                  (!form.municipality || p.municipality === form.municipality) &&
-                                  (!form.ward || p.ward === form.ward),
-                              )
-                              .map((p) => ({ value: p.tole, label: p.tole })),
-                            ...(form.tole ? [{ value: form.tole, label: form.tole }] : []),
-                          ].map((o) => [o.value, o]),
-                        ).values(),
-                      ]}
-                    />
-                    {showNewTole ? (
-                      <div className="mt-1.5 flex gap-1.5">
-                        <input
-                          aria-label="New tole"
-                          className="flex-1 rounded border bg-background px-2 py-1.5 text-xs text-foreground"
-                          placeholder="नयाँ टोलको नाम लेख्नुहोस्…"
-                          value={newTole}
-                          maxLength={80}
-                          onChange={(e) => setNewTole(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") {
-                              e.preventDefault();
-                              if (newTole.trim()) {
-                                setForm((prev) => ({ ...prev, tole: newTole.trim() }));
-                                setNewTole("");
-                                setShowNewTole(false);
-                              }
-                            }
-                          }}
-                        />
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          disabled={!newTole.trim()}
-                          onClick={() => {
-                            setForm((prev) => ({ ...prev, tole: newTole.trim() }));
-                            setNewTole("");
-                            setShowNewTole(false);
-                          }}
-                        >
-                          थप्नुहोस्
-                        </Button>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setShowNewTole(true)}
-                        className="mt-1 text-[11px] font-semibold text-primary hover:underline"
-                      >
-                        + नयाँ टोल थप्नुहोस् (Add new tole)
-                      </button>
-                    )}
-                  </div>
-
-                  {form.home_available !== false && (
-                    <div>
-                      <label className="block text-xs font-semibold text-muted-foreground">
-                        सम्पर्क नं. (Phone Number)
-                      </label>
-                      <input
-                        aria-label="Phone"
-                        className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
-                        placeholder="९८xxxxxxxx (१० अंक)"
-                        inputMode="numeric"
-                        maxLength={10}
-                        value={form.phone}
-                        onChange={(e) =>
-                          setForm({ ...form, phone: e.target.value.replace(/\D/g, "") })
-                        }
-                      />
-                    </div>
-                  )}
-                </div>
-
-                {form.home_available !== false && (
-                  <>
-                {/* Row 6: PAN and Email */}
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  <div>
-                    <label className="block text-xs font-semibold text-muted-foreground">
-                      प्यान नं. (PAN Number){" "}
-                      <span className="font-normal text-muted-foreground">
-                        (वैकल्पिक / Optional)
-                      </span>
-                    </label>
-                    <div className="mt-1 flex gap-1.5">
-                      <input
-                        aria-label="PAN Number"
-                        className="w-full rounded border bg-background px-3 py-2 text-sm font-mono text-foreground"
-                        placeholder="उदा: 601234567"
-                        maxLength={20}
-                        value={form.pan ?? ""}
-                        onChange={(e) => setForm({ ...form, pan: e.target.value })}
-                      />
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="shrink-0 gap-1 text-xs font-bold"
-                        onClick={() =>
-                          openIrdPanSearch(form.pan || "", (msg) => {
-                            setPanToast(msg);
-                            setTimeout(() => setPanToast(null), 5000);
-                          })
-                        }
-                        title="PAN कपी गरी IRD पोर्टलमा खोज्नुहोस्"
-                      >
-                        <ExternalLink className="size-3.5" />
-                        <span>Search PAN</span>
-                      </Button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-semibold text-muted-foreground">
-                      इमेल ठेगाना (Email Address){" "}
-                      <span className="font-normal text-muted-foreground">
-                        (वैकल्पिक / Optional)
-                      </span>
-                    </label>
-                    <input
-                      aria-label="Email"
-                      type="email"
-                      className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
-                      placeholder="उदा: user@example.com"
-                      maxLength={120}
-                      value={form.email ?? ""}
-                      onChange={(e) => setForm({ ...form, email: e.target.value })}
-                    />
-                  </div>
-                </div>
-                  </>
-                )}
-
-                {/* Row 7: Full Address */}
-                <div>
-                  <label className="block text-xs font-semibold text-muted-foreground">
-                    विस्तृत ठेगाना (Full Address){" "}
-                    <span className="font-normal text-muted-foreground">(वैकल्पिक / Optional)</span>
-                  </label>
-                  <input
-                    aria-label="Full Address"
-                    className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
-                    placeholder="उदा: खोर्के लाइन, घर नं. १२"
-                    maxLength={200}
-                    value={form.full_address ?? ""}
-                    onChange={(e) => setForm({ ...form, full_address: e.target.value })}
-                  />
-                </div>
-
-                {/* Locality Photo Section */}
-                <div className="rounded-lg border bg-accent/20 p-3">
-                  <div className="mb-2">
-                    <label className="block text-xs font-bold text-foreground">
-                      🏘️ टोल/घरको फोटो (Locality Photo){" "}
-                      <span className="font-normal text-muted-foreground">(वैकल्पिक)</span>
-                    </label>
-                    <p className="text-[11px] text-muted-foreground">
-                      क्यामेराबाट फोटो क्लिक गर्नुहोस् वा ग्यालरी बाट छान्नुहोस्। ग्राहक नक्सा
-                      हेराइमा देखाइनेछ।
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      type="button"
-                      variant="default"
-                      size="sm"
-                      className="gap-1.5 text-xs"
-                      onClick={openCamera}
-                      disabled={photoBusy || camOpening}
-                    >
-                      <Camera className="size-3.5" /> फोटो क्लिक गर्नुहोस्
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="gap-1.5 text-xs"
-                      onClick={() => galleryInputRef.current?.click()}
-                      disabled={photoBusy}
-                    >
-                      <ImagePlus className="size-3.5" /> ग्यालरीबाट छान्नुहोस्
-                    </Button>
-                    {form.locality_photo && (
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        className="gap-1.5 text-xs text-destructive hover:text-destructive"
-                        onClick={removePhoto}
-                        disabled={photoBusy}
-                      >
-                        <Trash2 className="size-3.5" /> फोटो हटाउनुहोस्
-                      </Button>
-                    )}
-                    {/* Native OS camera — capture attribute opens the camera directly on mobile */}
-                    <input
-                      ref={cameraInputRef}
-                      type="file"
-                      accept="image/*"
-                      capture="environment"
-                      aria-label="Locality photo camera capture"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        e.target.value = "";
-                        if (file) void handlePhotoFile(file);
-                      }}
-                    />
-                    {/* Gallery picker — no capture attribute so it opens the file/gallery chooser */}
-                    <input
-                      ref={galleryInputRef}
-                      type="file"
-                      accept="image/*"
-                      aria-label="Locality photo gallery picker"
-                      className="hidden"
-                      onChange={(e) => {
-                        const file = e.target.files?.[0];
-                        e.target.value = "";
-                        if (file) void handlePhotoFile(file);
-                      }}
-                    />
-                  </div>
-                  {camOpening && (
-                    <p className="mt-2 text-xs text-warning" role="status">
-                      क्यामेरा खुल्दैछ… (केही सेकेन्ड लाग्न सक्छ)
-                    </p>
-                  )}
-                  {photoBusy && (
-                    <p className="mt-2 text-xs text-warning" role="status">
-                      फोटो प्रशोधन गरी अपलोड हुँदैछ… (ठूलो फोटोमा केही सेकेन्ड लाग्न सक्छ)
-                    </p>
-                  )}
-                  {photoErr && (
-                    <p className="mt-2 text-xs text-destructive" role="alert">
-                      {photoErr}
-                    </p>
-                  )}
-                  {form.locality_photo && (
-                    <div className="mt-2">
-                      <PhotoLightbox
-                        src={formPhotoSrc}
-                        alt="टोल/घरको फोटो"
-                        className="w-full max-w-md"
-                      />
-                      {shownPhotoKb !== null && (
-                        <p className="mt-1 text-[11px] font-semibold text-muted-foreground">
-                          फोटो साइज: {shownPhotoKb} KB (स्वतः २० KB भन्दा कम)
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                {/* Live GPS & Map Section */}
-                <div className="rounded-lg border bg-accent/20 p-3">
-                  <div className="mb-2">
-                    <label className="block text-xs font-bold text-foreground">
-                      📍 GPS लोकेसन र अन्तरक्रियात्मक नक्सा (Live GPS & Auto-Fill Address)
-                    </label>
-                    <p className="text-[11px] text-muted-foreground">
-                      नक्सामा क्लिक गर्दा वा "लाइभ GPS" लिँदा जिल्ला, नगरपालिका, वडा, टोल र ठेगाना
-                      स्वतः भरिनेछ (पछि सच्याउन पनि मिल्छ)। घर तथा कोठा विवरण तल लेख्नुहोस् — पिन
-                      सेभ भएपछि अर्को पटक त्यही स्थानमै देखिनेछ।
-                    </p>
-                  </div>
-                  <LocationMap
-                    latitude={form.latitude}
-                    longitude={form.longitude}
-                    accuracy={form.gps_accuracy}
-                    customerName={form.name}
-                    nature={form.nature}
-                    addressInfo={
-                      form.tole
-                        ? `${form.district ? form.district + ", " : ""}${form.municipality ? form.municipality + ", " : ""}Ward ${form.ward}, ${form.tole}`
-                        : ""
-                    }
-                    height="220px"
-                    onChange={({ latitude, longitude, accuracy, address }) => {
-                      setForm((prev) => {
-                        const next = {
-                          ...prev,
-                          latitude,
-                          longitude,
-                          gps_accuracy: accuracy !== undefined ? accuracy : prev.gps_accuracy,
-                        };
-                        if (address) {
-                          if (address.district) next.district = address.district;
-                          if (address.municipality) next.municipality = address.municipality;
-                          if (address.ward) next.ward = address.ward;
-                          // Tole is user-managed (dropdown/add-new) — GPS must not overwrite it.
-                          if (address.full_address) next.full_address = address.full_address;
-                        }
-                        return next;
-                      });
-                    }}
-                  />
-                  <div className="mt-2">
-                    <label
-                      htmlFor="place-detail"
-                      className="block text-xs font-bold text-foreground"
-                    >
-                      🏠 घर / तल्ला / कोठा विवरण (House / Floor / Room detail)
-                    </label>
-                    <input
-                      id="place-detail"
-                      type="text"
-                      value={form.place_detail || ""}
-                      onChange={(e) =>
-                        setForm((prev) => ({ ...prev, place_detail: e.target.value.slice(0, 200) }))
-                      }
-                      placeholder="जस्तै: पहिलो गेटबाट भित्री घर, दोस्रो तला, बायाँपट्टि कोठा नं. ४"
-                      className="mt-1 w-full rounded-md border bg-background px-3 py-2 text-xs text-foreground placeholder:text-muted-foreground/60"
-                    />
-                    <p className="mt-1 text-[11px] text-muted-foreground">
-                      डेलिभरी तथा संकलनको लागि घरको मुख्य ढोका, तल्ला र कोठा संख्या अनिवार्य छन्।
-                    </p>
-                  </div>
-                  {form.home_available !== false && (
-                  <>
-                  <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
-                    <div>
-                      <label
-                        htmlFor="home-area-sqft"
-                        className="block text-xs font-semibold text-muted-foreground"
-                      >
-                        घर क्षेत्रफल (व.फि.) (Home Area, Sq ft)
-                      </label>
-                      <input
-                        id="home-area-sqft"
-                        type="number"
-                        min={0}
-                        step="any"
-                        value={form.home_area_sqft ?? ""}
-                        onChange={(e) =>
-                          setForm((prev) => ({
-                            ...prev,
-                            home_area_sqft: e.target.value === "" ? null : Number(e.target.value),
-                          }))
-                        }
-                        placeholder="उदा: 1200"
-                        className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
-                      />
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="no-of-floors"
-                        className="block text-xs font-semibold text-muted-foreground"
-                      >
-                        तल्ला संख्या (No. of Floors)
-                      </label>
-                      <input
-                        id="no-of-floors"
-                        type="number"
-                        min={0}
-                        step="1"
-                        value={form.no_of_floors ?? ""}
-                        onChange={(e) =>
-                          setForm((prev) => ({
-                            ...prev,
-                            no_of_floors: e.target.value === "" ? null : Number(e.target.value),
-                          }))
-                        }
-                        placeholder="उदा: 2"
-                        className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
-                      />
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="no-of-rooms"
-                        className="block text-xs font-semibold text-muted-foreground"
-                      >
-                        कोठा संख्या (No. of Rooms)
-                      </label>
-                      <input
-                        id="no-of-rooms"
-                        type="number"
-                        min={0}
-                        step="1"
-                        value={form.no_of_rooms ?? ""}
-                        onChange={(e) =>
-                          setForm((prev) => ({
-                            ...prev,
-                            no_of_rooms: e.target.value === "" ? null : Number(e.target.value),
-                          }))
-                        }
-                        placeholder="उदा: 6"
-                        className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
-                      />
-                    </div>
-                    <div>
-                      <label
-                        htmlFor="no-of-rental-rooms"
-                        className="block text-xs font-semibold text-muted-foreground"
-                      >
-                        भाडा कोठा संख्या (No. of Rental Rooms)
-                      </label>
-                      <input
-                        id="no-of-rental-rooms"
-                        type="number"
-                        min={0}
-                        step="1"
-                        value={form.no_of_rental_rooms ?? ""}
-                        onChange={(e) =>
-                          setForm((prev) => ({
-                            ...prev,
-                            no_of_rental_rooms:
-                              e.target.value === "" ? null : Number(e.target.value),
-                          }))
-                        }
-                        placeholder="उदा: 2"
-                        className="mt-1 w-full rounded border bg-background px-3 py-2 text-sm text-foreground"
-                      />
-                    </div>
-                  </div>
-                  <div className="mt-3">
-                    <label
-                      htmlFor="ghardhani-ref"
-                      className="block text-xs font-bold text-foreground"
-                    >
-                      🧑‍💼 घरधनीको नाम (House Owner / Ghardhani){" "}
-                      <span className="font-normal text-muted-foreground">
-                        (वैकल्पिक — ग्राहक मास्टरबाट छान्नुहोस् / Optional — from People Master)
-                      </span>
-                    </label>
-                    <SearchSelect
-                      id="ghardhani-ref"
-                      className="mt-1"
-                      value={form.ghardhani_ref || ""}
-                      onChange={(ref) => {
-                        if (!ref) {
-                          setForm((prev) => ({ ...prev, ghardhani_ref: "", ghardhani_name: "" }));
-                          return;
-                        }
-                        const [gWard, gCard] = ref.split(":");
-                        const ghardhani = (query.data?.people ?? []).find(
-                          (p) => p.ward === gWard && p.card === gCard,
-                        );
-                        setForm((prev) => ({
-                          ...prev,
-                          ghardhani_ref: ref,
-                          ghardhani_name: ghardhani?.name || prev.ghardhani_name || "",
-                        }));
-                      }}
-                      options={(query.data?.people ?? [])
-                        .slice()
-                        .sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? "")))
-                        .map((p) => ({
-                          value: `${p.ward}:${p.card}`,
-                          label: `${p.name} — वडा ${p.ward}, कार्ड नं. ${p.card}`,
-                        }))}
-                    />
-                    {form.ghardhani_name && (
-                      <p className="mt-1 text-[11px] text-muted-foreground">
-                        घरधनी: {form.ghardhani_name}
-                      </p>
-                    )}
-                  </div>
-                  </>
-                  )}
-                </div>
               </div>
 
               {/* Sticky Footer */}
@@ -3591,21 +3614,25 @@ function Masters() {
                       <div className="border-b pb-2">
                         <div className="text-[10px] font-semibold text-muted-foreground">योजना (Plans)</div>
                         <div className="text-sm font-semibold text-foreground">
-                          {viewingPerson.plans && viewingPerson.plans.length > 0
-                            ? viewingPerson.plans
-                                .map((sp) =>
-                                  sp.quantity && sp.quantity > 1
-                                    ? `${sp.name} (${sp.quantity}×)`
-                                    : sp.name,
-                                )
-                                .join(", ")
-                            : viewingPerson.plan || "—"}
+                          {viewingPerson.home_available === false
+                            ? "—"
+                            : viewingPerson.plans && viewingPerson.plans.length > 0
+                              ? viewingPerson.plans
+                                  .map((sp) =>
+                                    sp.quantity && sp.quantity > 1
+                                      ? `${sp.name} (${sp.quantity}×)`
+                                      : sp.name,
+                                  )
+                                  .join(", ")
+                              : viewingPerson.plan || "—"}
                         </div>
                       </div>
                       <div className="border-b pb-2">
                         <div className="text-[10px] font-semibold text-muted-foreground">मासिक कुल (Monthly Total)</div>
                         <div className="text-sm font-semibold text-foreground">
-                          रु. {getCustomerTotalRate(viewingPerson, plans).toLocaleString("en-IN")}
+                          {viewingPerson.home_available === false
+                            ? "—"
+                            : `रु. ${getCustomerTotalRate(viewingPerson, plans).toLocaleString("en-IN")}`}
                         </div>
                       </div>
                     </div>

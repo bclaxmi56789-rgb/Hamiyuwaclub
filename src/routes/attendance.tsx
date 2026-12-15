@@ -1,10 +1,14 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { WorkspacePage, useWorkspace } from "@/components/workspace";
 import { useAppState } from "@/components/app-shell";
-import { CameraBarcodeScanner } from "@/components/camera-barcode-scanner";
+const LazyCameraBarcodeScanner = lazy(() =>
+  import("@/components/camera-barcode-scanner").then((m) => ({
+    default: m.CameraBarcodeScanner,
+  })),
+);
 import { BSDatePicker } from "@/components/bs-date-picker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -960,10 +964,18 @@ function AttendancePage() {
                       बन्द
                     </Button>
                   </div>
-                  <CameraBarcodeScanner
-                    onScan={(code) => handleQrScan(code)}
-                    onClose={() => setScannerOpen(false)}
-                  />
+                  <Suspense
+                    fallback={
+                      <div className="py-8 text-center text-xs text-muted-foreground">
+                        स्क्यानर खुल्दैछ...
+                      </div>
+                    }
+                  >
+                    <LazyCameraBarcodeScanner
+                      onScan={(code) => handleQrScan(code)}
+                      onClose={() => setScannerOpen(false)}
+                    />
+                  </Suspense>
                 </div>
               )}
 
@@ -1113,10 +1125,18 @@ function AttendancePage() {
                         बन्द
                       </Button>
                     </div>
-                    <CameraBarcodeScanner
-                      onScan={(code) => handleQrScan(code)}
-                      onClose={() => setScannerOpen(false)}
-                    />
+                    <Suspense
+                      fallback={
+                        <div className="py-8 text-center text-xs text-muted-foreground">
+                          स्क्यानर खुल्दैछ...
+                        </div>
+                      }
+                    >
+                      <LazyCameraBarcodeScanner
+                        onScan={(code) => handleQrScan(code)}
+                        onClose={() => setScannerOpen(false)}
+                      />
+                    </Suspense>
                   </div>
                 ) : (
                   <div className="flex flex-col items-center justify-center rounded-xl border border-dashed bg-muted/20 py-8 px-4 text-center">
@@ -1767,6 +1787,15 @@ function FieldVisitDoneDialog({
     remarks: string;
   }) => Promise<void>;
 }) {
+  const { query } = useWorkspace();
+  const toleSuggestions = useMemo(() => {
+    const tm = (query.data?.toles ?? []) as Array<{ tole?: string; is_active?: boolean }>;
+    const set = new Set<string>();
+    for (const t of tm) {
+      if (t.is_active !== false && t.tole?.trim()) set.add(t.tole.trim());
+    }
+    return Array.from(set).sort();
+  }, [query.data?.toles]);
   const [role, setRole] = useState<"driver" | "collector">("collector");
   const [vehicleNumber, setVehicleNumber] = useState("");
   const [distanceKm, setDistanceKm] = useState("");
@@ -1909,10 +1938,18 @@ function FieldVisitDoneDialog({
               <div>
                 <label className="block text-xs font-bold mb-1">टोल भ्रमण (Tole Visit) *</label>
                 <Input
+                  list="tole-master-suggestions"
                   value={toleVisited}
                   onChange={(e) => setToleVisited(e.target.value)}
                   placeholder="उदा: शान्ति टोल, मिलन चोक"
                 />
+                {toleSuggestions.length > 0 && (
+                  <datalist id="tole-master-suggestions">
+                    {toleSuggestions.map((t) => (
+                      <option key={t} value={t} />
+                    ))}
+                  </datalist>
+                )}
               </div>
               <div>
                 <label className="block text-xs font-bold mb-1">अन्तिम थेली नं. (Last Theli Number) *</label>

@@ -119,9 +119,9 @@ function PurchaseRequisitionPage() {
     queryKey: ["purchase_requisitions", userId],
     queryFn: () => fetchRequisitionsFn(),
     enabled: Boolean(signedIn && userId),
-    staleTime: 0,
-    refetchOnMount: "always",
-    refetchOnWindowFocus: true,
+    staleTime: 60_000,
+    refetchOnMount: true,
+    refetchOnWindowFocus: false,
   });
 
   const all = useMemo<PurchaseRequisition[]>(

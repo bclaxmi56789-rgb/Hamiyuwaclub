@@ -1,21 +1,13 @@
 /**
  * Shared map style configuration for all Leaflet maps in the app.
  *
- * Uses OpenFreeMap Liberty (vector tiles via MapLibre GL) as the default,
- * with CartoDB Voyager, ESRI Satellite and OSM as fallback / alternative layers.
- *
- * Import the worker-URL fix once here so every consumer gets it automatically.
+ * Uses OpenStreetMap / CartoDB / ESRI raster tiles cleanly with zero heavyweight
+ * WebGL overhead by default, and lazy-loads MapLibre GL + its worker ONLY when
+ * the user selects a vector style (`liberty` / `dark`).
  */
-import { setWorkerUrl } from "maplibre-gl";
-import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
+import type LType from "leaflet";
 
-if (typeof window !== "undefined") {
-  try {
-    setWorkerUrl(workerUrl);
-  } catch (e) {
-    console.warn("Could not set maplibre worker url:", e);
-  }
-}
+let vectorWorkerConfigured = false;
 
 export type MapStyleKey =
   | "osm"
@@ -100,4 +92,85 @@ export const MAP_STYLE_GROUPS: Array<{
     keys: ["satellite_hybrid", "satellite"],
   },
 ];
+
+function createOsmFallbackLayer(L: typeof LType): LType.TileLayer {
+  const osm = MAP_STYLES.osm;
+  const opts: LType.TileLayerOptions = { maxZoom: osm.maxZoom ?? 19 };
+  if (osm.subdomains) opts.subdomains = osm.subdomains;
+  return L.tileLayer(osm.url, opts);
+}
+
+/**
+ * Applies the selected tile style to a Leaflet map. Raster & hybrid layers attach
+ * synchronously; MapLibre GL + its worker (~1.7 MB) are dynamically imported only
+ * when a vector style is chosen. Returns a cancel cleanup callback for effects.
+ */
+export function applyMapTileStyle(params: {
+  L: typeof LType;
+  map: LType.Map;
+  styleKey: MapStyleKey;
+  tileLayerRef: { current: LType.Layer | null };
+}): () => void {
+  const { L, map, styleKey, tileLayerRef } = params;
+  let cancelled = false;
+
+  if (tileLayerRef.current) {
+    try {
+      map.removeLayer(tileLayerRef.current);
+    } catch {
+      // already removed
+    }
+    tileLayerRef.current = null;
+  }
+
+  const cfg = MAP_STYLES[styleKey] ?? MAP_STYLES.osm;
+
+  if (cfg.type === "vector") {
+    void (async () => {
+      try {
+        const [{ setWorkerUrl }, workerMod, glPlugin] = await Promise.all([
+          import("maplibre-gl"),
+          import("maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url"),
+          import("@maplibre/maplibre-gl-leaflet"),
+          import("maplibre-gl/dist/maplibre-gl.css"),
+        ]);
+        if (cancelled) return;
+        if (!vectorWorkerConfigured && typeof window !== "undefined") {
+          setWorkerUrl(workerMod.default);
+          vectorWorkerConfigured = true;
+        }
+        const glLayer = glPlugin.maplibreGL({ style: cfg.url }).addTo(map);
+        tileLayerRef.current = glLayer;
+
+        const maplibreMap = (glLayer as unknown as { getMaplibreMap?: () => { on: (e: string, cb: () => void) => void } }).getMaplibreMap?.();
+        if (maplibreMap) {
+          maplibreMap.on("error", () => {
+            if (cancelled) return;
+            try {
+              map.removeLayer(glLayer);
+            } catch {}
+            tileLayerRef.current = createOsmFallbackLayer(L).addTo(map);
+          });
+        }
+      } catch (err) {
+        if (cancelled) return;
+        console.warn("MapLibre vector tiles failed, using raster fallback:", err);
+        tileLayerRef.current = createOsmFallbackLayer(L).addTo(map);
+      }
+    })();
+  } else if (cfg.type === "hybrid") {
+    const base = L.tileLayer(cfg.url, { maxZoom: cfg.maxZoom ?? 19 });
+    const overlay = L.tileLayer(cfg.overlayUrl!, { maxZoom: cfg.maxZoom ?? 19 });
+    tileLayerRef.current = L.layerGroup([base, overlay]).addTo(map);
+  } else {
+    const opts: LType.TileLayerOptions = { maxZoom: cfg.maxZoom ?? 19 };
+    if (cfg.subdomains) opts.subdomains = cfg.subdomains;
+    if (cfg.isRetina) opts.detectRetina = true;
+    tileLayerRef.current = L.tileLayer(cfg.url, opts).addTo(map);
+  }
+
+  return () => {
+    cancelled = true;
+  };
+}
 

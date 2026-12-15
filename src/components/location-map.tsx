@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { maplibreGL } from "@maplibre/maplibre-gl-leaflet";
-import "maplibre-gl/dist/maplibre-gl.css";
 import {
   MAP_STYLES,
   MAP_STYLE_GROUPS,
   DEFAULT_MAP_STYLE,
+  applyMapTileStyle,
   type MapStyleKey,
 } from "@/lib/map-styles";
 import { Button } from "@/components/ui/button";
@@ -20,6 +19,9 @@ import {
   Loader2,
 } from "lucide-react";
 import { natureEmoji } from "@/lib/nature";
+import { normalizeDistrictName, normalizeMunicipalityName } from "@/lib/geo";
+import { addToleBoundaryShape } from "@/lib/tole-shape-layer";
+import type { ToleShape } from "@/lib/tole-shape";
 
 // Pin icon that shows the customer's business nature emoji as a bubble marker.
 // Without a nature it falls back to a crisp SVG pin (no external image assets).
@@ -72,10 +74,13 @@ interface LocationMapProps {
     address?: LocationAddressResult;
   }) => void;
   readOnly?: boolean;
+  autoLocate?: boolean;
   customerName?: string;
   nature?: string;
   addressInfo?: string;
   height?: string;
+  /** Optional People Master boundary shape + home points to overlay (used by Tole Master). */
+  previewShape?: ToleShape | null;
 }
 
 // Default center: Birendranagar, Surkhet (28.6019, 81.6167)
@@ -108,24 +113,12 @@ export async function reverseGeocode(
     const addr = data.address || {};
 
     // 1. District
-    let district = addr.county || addr.state_district || addr.district || "";
-    if (district.toLowerCase().includes("surkhet") || district.includes("सुर्खेत")) {
-      district = "सुर्खेत";
-    } else if (district) {
-      district = district.replace(/\s*(District|जिल्ला)/gi, "").trim();
-    }
+    let district = normalizeDistrictName(addr.county || addr.state_district || addr.district || "");
 
     // 2. Municipality
-    let municipality =
-      addr.municipality || addr.city || addr.town || addr.village || addr.city_district || "";
-    if (
-      municipality.toLowerCase().includes("birendranagar") ||
-      municipality.includes("वीरेन्द्रनगर")
-    ) {
-      municipality = "वीरेन्द्रनगर";
-    } else if (municipality) {
-      municipality = municipality.replace(/\s*(Municipality|नगरपालिका|गाउँपालिका)/gi, "").trim();
-    }
+    let municipality = normalizeMunicipalityName(
+      addr.municipality || addr.city || addr.town || addr.village || addr.city_district || "",
+    );
 
     // 3. Ward detection (e.g., from "Ward 4", "Ward-04", "वडा ४", etc.)
     let ward = "";
@@ -172,15 +165,18 @@ export function LocationMap({
   accuracy,
   onChange,
   readOnly = false,
+  autoLocate = false,
   customerName,
   addressInfo,
   height = "260px",
   nature,
+  previewShape,
 }: LocationMapProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
   const circleRef = useRef<L.Circle | null>(null);
+  const previewLayerRef = useRef<L.LayerGroup | null>(null);
   const lastCenteredRef = useRef<string>("");
   const tileLayerRef = useRef<L.Layer | null>(null);
 
@@ -199,6 +195,7 @@ export function LocationMap({
   const geocodeCoordsRef = useRef<{ lat: number; lng: number; acc: number | null } | null>(null);
   const geocodeSeqRef = useRef(0);
   const latestCoordsRef = useRef<{ lat: number; lng: number; acc: number | null } | null>(null);
+  const autoLocateDoneRef = useRef(false);
 
   // Required accuracy ceiling for a captured location (±2 m)
   const GPS_TARGET_ACCURACY = 2;
@@ -472,64 +469,59 @@ export function LocationMap({
       }
       markerRef.current = null;
       circleRef.current = null;
+      previewLayerRef.current = null;
       tileLayerRef.current = null;
       if (watchIdRef.current !== null) navigator.geolocation.clearWatch(watchIdRef.current);
       if (refineTimerRef.current) clearTimeout(refineTimerRef.current);
     };
   }, []);
 
-  // Tile layer switching (OpenFreeMap vector / ESRI satellite / CartoDB raster)
+  // Render optional Tole boundary shape + People Master home dots on the GPS picker map
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
 
-    if (tileLayerRef.current) {
-      try {
-        map.removeLayer(tileLayerRef.current);
-      } catch {
-        /* already removed */
-      }
-      tileLayerRef.current = null;
+    if (!previewLayerRef.current) {
+      previewLayerRef.current = L.layerGroup().addTo(map);
+    }
+    const layer = previewLayerRef.current;
+    layer.clearLayers();
+
+    if (!previewShape || previewShape.points.length === 0) return;
+
+    addToleBoundaryShape(layer, previewShape, {
+      color: "#4f46e5",
+      fillColor: "#6366f1",
+      fillOpacity: 0.12,
+      weight: 2,
+      dashArray: "6, 4",
+      interactive: false,
+    });
+
+    for (const [lat, lng] of previewShape.points) {
+      L.circleMarker([lat, lng], {
+        radius: 4,
+        color: "#ffffff",
+        weight: 1.5,
+        fillColor: "#4f46e5",
+        fillOpacity: 0.9,
+        interactive: false,
+      }).addTo(layer);
     }
 
-    const cfg = MAP_STYLES[mapStyle] ?? MAP_STYLES.liberty;
-
-    if (cfg.type === "vector") {
-      try {
-        const glLayer = maplibreGL({ style: cfg.url }).addTo(map);
-        tileLayerRef.current = glLayer;
-
-        const maplibreMap = (glLayer as any).getMaplibreMap?.();
-        if (maplibreMap) {
-          maplibreMap.on("error", () => {
-            console.warn("MapLibre runtime error, switching to raster OSM fallback");
-            try {
-              map.removeLayer(glLayer);
-            } catch {}
-            tileLayerRef.current = L.tileLayer(MAP_STYLES.osm.url, {
-              subdomains: MAP_STYLES.osm.subdomains,
-              maxZoom: MAP_STYLES.osm.maxZoom,
-            }).addTo(map);
-          });
-        }
-      } catch (err) {
-        console.warn("MapLibre vector tiles failed, using raster fallback:", err);
-        tileLayerRef.current = L.tileLayer(MAP_STYLES.osm.url, {
-          subdomains: MAP_STYLES.osm.subdomains,
-          maxZoom: MAP_STYLES.osm.maxZoom,
-        }).addTo(map);
-      }
-    } else if (cfg.type === "hybrid") {
-      const base = L.tileLayer(cfg.url, { maxZoom: cfg.maxZoom ?? 19 });
-      const overlay = L.tileLayer(cfg.overlayUrl!, { maxZoom: cfg.maxZoom ?? 19 });
-      tileLayerRef.current = L.layerGroup([base, overlay]).addTo(map);
-    } else {
-      tileLayerRef.current = L.tileLayer(cfg.url, {
-        subdomains: cfg.subdomains,
-        maxZoom: cfg.maxZoom ?? 19,
-        detectRetina: Boolean(cfg.isRetina),
-      }).addTo(map);
+    if (!hasCoords) {
+      map.fitBounds(L.latLngBounds(previewShape.points), {
+        padding: [36, 36],
+        maxZoom: 17,
+      });
     }
+  }, [previewShape, hasCoords]);
+
+  // Tile layer switching (OpenFreeMap vector / ESRI satellite / CartoDB raster)
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    return applyMapTileStyle({ L, map, styleKey: mapStyle, tileLayerRef });
   }, [mapStyle]);
 
   const handleGetLiveGPS = () => {
@@ -631,6 +623,18 @@ export function LocationMap({
   };
 
   const googleMapsUrl = hasCoords ? `https://www.google.com/maps?q=${latitude},${longitude}` : "";
+
+  const liveGpsRef = useRef(handleGetLiveGPS);
+  liveGpsRef.current = handleGetLiveGPS;
+
+  useEffect(() => {
+    if (!autoLocate || readOnly || hasCoords || autoLocateDoneRef.current) return;
+    autoLocateDoneRef.current = true;
+    const timer = setTimeout(() => {
+      liveGpsRef.current();
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [autoLocate, readOnly, hasCoords]);
 
   return (
     <div className="space-y-2">

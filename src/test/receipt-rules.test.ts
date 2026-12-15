@@ -1186,3 +1186,42 @@ describe("Theli Stock Master and Range Calculations", () => {
     expect(calc.remainingRange).toEqual({ from: "5212", to: "5250", count: 39 });
   });
 });
+
+describe("buildEmployeeLedger reimbursement credit", () => {
+  it("credits (Cr) reimbursement bills to the linked employee's ledger instead of debiting", () => {
+    const ledger = buildEmployeeLedger({
+      employee: { id: "emp-1", opening_balance: 0, balance_type: "cr" },
+      payrolls: [],
+      transactions: [],
+      expenses: [
+        {
+          id: "exp-1",
+          expense_type: "Fuel",
+          date_bs: "2083/08/20",
+          bill_number: "B-101",
+          vendor_name: "Nepal Oil",
+          linked_employee_id: "emp-1",
+          employee_reimbursed: true,
+          final_amount: 1500,
+        },
+        {
+          id: "exp-2",
+          expense_type: "Stationery",
+          date_bs: "2083/08/21",
+          bill_number: "B-102",
+          vendor_name: "Book Mart",
+          linked_employee_id: "emp-2",
+          employee_reimbursed: true,
+          final_amount: 500,
+        },
+      ],
+    });
+
+    const reimbRows = ledger.filter((r) => r.source === "reimbursement");
+    expect(reimbRows).toHaveLength(1);
+    expect(reimbRows[0]?.cr).toBe(1500);
+    expect(reimbRows[0]?.dr).toBe(0);
+    expect(reimbRows[0]?.running).toBe(1500);
+    expect(reimbRows[0]?.runType).toBe("cr");
+  });
+});

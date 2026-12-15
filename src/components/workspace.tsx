@@ -36,16 +36,16 @@ export function useWorkspace() {
       return await fetchData();
     },
     enabled: app.ready && app.signedIn,
-    staleTime: 0,
-    gcTime: 10 * 60_000,
-    refetchOnMount: "always",
+    staleTime: 60_000,
+    gcTime: 15 * 60_000,
+    refetchOnMount: true,
     retry: (count, err) => {
       const msg = String((err as Error)?.message || "");
       if (/Unauthorized/i.test(msg) && count < 3) return true;
       return count < 2;
     },
     retryDelay: 1200,
-    refetchOnWindowFocus: true,
+    refetchOnWindowFocus: false,
   });
 
   // A first fetch that *succeeds* with an entirely empty workspace right after

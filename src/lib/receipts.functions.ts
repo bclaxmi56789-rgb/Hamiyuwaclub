@@ -20,19 +20,40 @@ export const getReceiptData = createServerFn({ method: "GET" })
   .inputValidator(z.object({ ward: z.string().regex(/^[1-9]\d?$/), year: z.number().int() }))
   .handler(async ({ data, context }) => {
     const { supabase } = context;
-    const people: Person[] = [];
-    for (let start = 0; ; start += 1000) {
-      const page = await supabase
+
+    const fetchPeople = async (): Promise<Person[]> => {
+      const first = await supabase
         .from("customer_master")
-        .select("*")
+        .select("*", { count: "exact" })
         .eq("ward", data.ward)
         .order("card")
-        .range(start, start + 999);
-      if (page.error) throw new Error("Could not load customer master.");
-      people.push(...page.data);
-      if (page.data.length < 1000) break;
-    }
-    const [receipts, counter, paid, plansRes] = await Promise.all([
+        .range(0, 999);
+      if (first.error) throw new Error("Could not load customer master.");
+      const people: Person[] = [...first.data];
+      const total = first.count ?? people.length;
+      if (first.data.length === 1000 && total > 1000) {
+        const offsets: number[] = [];
+        for (let start = 1000; start < total; start += 1000) offsets.push(start);
+        const rest = await Promise.all(
+          offsets.map((start) =>
+            supabase
+              .from("customer_master")
+              .select("*")
+              .eq("ward", data.ward)
+              .order("card")
+              .range(start, start + 999),
+          ),
+        );
+        for (const page of rest) {
+          if (page.error) throw new Error("Could not load customer master.");
+          people.push(...page.data);
+        }
+      }
+      return people;
+    };
+
+    const [people, receipts, counter, paid, plansRes] = await Promise.all([
+      fetchPeople(),
       supabase
         .from("ward_receipts")
         .select("id,payload")
@@ -48,7 +69,7 @@ export const getReceiptData = createServerFn({ method: "GET" })
         .maybeSingle(),
       supabase
         .from("receipt_month_payments")
-        .select("card,month,fiscal_year")
+        .select("card,month,fiscal_year", { count: "exact" })
         .eq("ward", data.ward)
         .order("card")
         .order("month")
@@ -66,22 +87,28 @@ export const getReceiptData = createServerFn({ method: "GET" })
       plansRes.data && !plansRes.error && plansRes.data.length > 0
         ? (plansRes.data as PlanItem[])
         : [];
-    // Paginate all paid months; the recent receipt list intentionally shows only 15.
+    // Paginate any remaining paid months in parallel; the recent receipt list intentionally shows only 15.
     const payments = paid.data.map((p) => ({ card: p.card, month: p.month, year: p.fiscal_year }));
-    if (paid.data.length === 1000) {
-      for (let start = 1000; ; start += 1000) {
-        const page = await supabase
-          .from("receipt_month_payments")
-          .select("card,month,fiscal_year")
-          .eq("ward", data.ward)
-          .order("card")
-          .order("month")
-          .range(start, start + 999);
+    const totalPaid = paid.count ?? payments.length;
+    if (paid.data.length === 1000 && totalPaid > 1000) {
+      const offsets: number[] = [];
+      for (let start = 1000; start < totalPaid; start += 1000) offsets.push(start);
+      const rest = await Promise.all(
+        offsets.map((start) =>
+          supabase
+            .from("receipt_month_payments")
+            .select("card,month,fiscal_year")
+            .eq("ward", data.ward)
+            .order("card")
+            .order("month")
+            .range(start, start + 999),
+        ),
+      );
+      for (const page of rest) {
         if (page.error) throw new Error("Could not load paid months.");
         payments.push(
           ...page.data.map((p) => ({ card: p.card, month: p.month, year: p.fiscal_year })),
         );
-        if (page.data.length < 1000) break;
       }
     }
     return {

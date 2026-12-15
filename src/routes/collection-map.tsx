@@ -1,14 +1,19 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useEffect, useRef, useState, useMemo, useCallback } from "react";
+import { useEffect, useRef, useState, useMemo, useCallback, useDeferredValue } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
-import { maplibreGL } from "@maplibre/maplibre-gl-leaflet";
-import "maplibre-gl/dist/maplibre-gl.css";
-import { MAP_STYLES, MAP_STYLE_GROUPS, DEFAULT_MAP_STYLE, type MapStyleKey } from "@/lib/map-styles";
+import {
+  MAP_STYLES,
+  MAP_STYLE_GROUPS,
+  DEFAULT_MAP_STYLE,
+  applyMapTileStyle,
+  type MapStyleKey,
+} from "@/lib/map-styles";
 import { useWorkspace, WorkspacePage, money } from "@/components/workspace";
-import { SearchSelect } from "@/components/search-select";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { SearchSelect } from "@/components/search-select";
+import { MapFilterPanel, SelectedToleOverlayCard } from "@/components/map-filter-bar";
 import {
   useTeamLocationBroadcast,
   useTeamLocationSubscribe,
@@ -44,16 +49,23 @@ import {
   Flag,
   ArrowRight,
   Clock,
+  Info,
+  SlidersHorizontal,
+  Maximize2,
+  Minimize2,
+  X,
 } from "lucide-react";
 import {
   todayBS,
   np,
   getDueMonths,
   mergeOpeningDues,
+  indexPaidReceiptsByCustomer,
   getCustomerTotalRate,
   type Person,
   type PlanItem,
   type DueMonth,
+  type ToleMasterItem,
 } from "@/lib/receipt-rules";
 import {
   NEPAL_CENTER,
@@ -62,11 +74,15 @@ import {
   formatDistance,
   formatDrivingTime,
   resolveCustomerLocation,
+  matchesLocationFilter,
+  resolveToleDisplayMarkers,
+  type ResolvedToleMarker,
 } from "@/lib/geo";
+import { BIRENDRANAGAR_WARD_10_TOLES, SURKHET_DISTRICT } from "@/lib/locations";
 import { natureEmoji } from "@/lib/nature";
 import { CustomerPhotoButton } from "@/components/customer-photo-button";
 import { buildToleShape, type ToleShape } from "@/lib/tole-shape";
-import { createToleShapeLayer } from "@/lib/tole-shape-layer";
+import { createToleShapeLayer, renderToleShapesAndPinsOnMap } from "@/lib/tole-shape-layer";
 
 // ── Collection Journey Types ──────────────────────────────────────────────────
 interface JourneyCustomer {
@@ -666,23 +682,31 @@ function CollectionJourneyTab({
 }
 
 function CollectionMapPage() {
-  const { query, ward, setWard, signedIn, userId, userEmail, activeEmployeeId, employees } = useWorkspace();
+  const { query, signedIn, userId, userEmail, activeEmployeeId, employees } = useWorkspace();
   const navigate = useNavigate();
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const markersLayerRef = useRef<L.LayerGroup | null>(null);
+  const toleShapesLayerRef = useRef<L.LayerGroup | null>(null);
+  const tolePinsLayerRef = useRef<L.LayerGroup | null>(null);
   const routeLineRef = useRef<L.Polyline | null>(null);
   const toleShapeLayerRef = useRef<L.LayerGroup | null>(null);
   const lastFittedToleRef = useRef<string>("");
   const driverMarkerRef = useRef<L.Marker | null>(null);
   const tileLayerRef = useRef<L.Layer | null>(null);
+  const customerMarkersMapRef = useRef<
+    Map<string, { marker: L.Marker; buildIcon: (sel: boolean) => L.DivIcon }>
+  >(new Map());
+  const prevSelectedKeyRef = useRef<string | null>(null);
 
   // Driver/Collector Location
   const [driverLocation, setDriverLocation] = useState<{
     latitude: number;
     longitude: number;
   } | null>(null);
+  const driverLocationRef = useRef(driverLocation);
+  driverLocationRef.current = driverLocation;
   const [trackingLocation, setTrackingLocation] = useState(false);
   const [locationError, setLocationError] = useState("");
   const [locatingStatus, setLocatingStatus] = useState("");
@@ -771,24 +795,9 @@ function CollectionMapPage() {
   // Selected customer for navigation / route
   const [selectedCustomer, setSelectedCustomer] = useState<CustomerWithDue | null>(null);
 
-  // ─── Map view controls: fullscreen & hide overlay boxes ───
-  // Hidden-boxes preference is remembered for the browser session so switching
-  // tabs or reloading doesn't bring the info boxes back.
+  // ─── Map view controls: fullscreen & collapsible legend/toolbar ───
   const mapWrapperRef = useRef<HTMLDivElement>(null);
   const [mapFull, setMapFull] = useState(false);
-  const [hideBoxes, setHideBoxes] = useState(() => {
-    try {
-      return sessionStorage.getItem("hami_map_hide_boxes_v1") === "1";
-    } catch {
-      return false;
-    }
-  });
-
-  useEffect(() => {
-    try {
-      sessionStorage.setItem("hami_map_hide_boxes_v1", hideBoxes ? "1" : "0");
-    } catch {}
-  }, [hideBoxes]);
 
   // ─── Hide entire top controls/metrics bar to make the map bigger ───
   const [hideTopBar, setHideTopBar] = useState(() => {
@@ -859,42 +868,58 @@ function CollectionMapPage() {
     }
   }, [activeTab]);
 
-  // Filter states; the section drawer (बक्यौता/थेली tabs) starts open on desktop
-  const [selectedWard, setSelectedWard] = useState<string>("all");
-  const [selectedTole, setSelectedTole] = useState<string>("all");
-  const [filterOnlyDues, setFilterOnlyDues] = useState(true);
+  // Unified Filter Modality (open 6-field search + role status + view toggles)
+  const [districtQuery, setDistrictQuery] = useState<string>("");
+  const [municipalityQuery, setMunicipalityQuery] = useState<string>("");
+  const [wardQuery, setWardQuery] = useState<string>("");
+  const [toleQuery, setToleQuery] = useState<string>("");
+  const [statusFilter, setStatusFilter] = useState<string>("dues");
   const [searchQuery, setSearchQuery] = useState("");
+  const deferredSearch = useDeferredValue(searchQuery);
+  const [withPeople, setWithPeople] = useState<boolean>(true);
+  const [showTolesOnMap, setShowTolesOnMap] = useState<boolean>(true);
+  const [selectedTolePin, setSelectedTolePin] = useState<ResolvedToleMarker | null>(null);
+  const [filterPanelOpen, setFilterPanelOpen] = useState<boolean>(true);
+  const [legendOpen, setLegendOpen] = useState<boolean>(false);
   const [sidebarOpen, setSidebarOpen] = useState(
-    () => typeof window !== "undefined" && window.innerWidth >= 1024,
+    () => typeof window !== "undefined" && window.innerWidth >= 1280,
   );
+  const [sidebarLimit, setSidebarLimit] = useState(100);
 
   const plans: PlanItem[] = query.data?.plans ?? [];
   const allPeople: Person[] = query.data?.people ?? [];
   const allReceipts = query.data?.receipts ?? [];
+  const rawToles = (query.data?.toles ?? []) as ToleMasterItem[];
 
-  // Distinct toles for selected ward
-  const toleOptions = useMemo(() => {
-    const src =
-      selectedWard === "all"
-        ? allPeople
-        : allPeople.filter((p) => p.ward === selectedWard);
-    const toles = new Set(src.map((p) => p.tole?.trim()).filter(Boolean));
-    return Array.from(toles).sort();
-  }, [allPeople, selectedWard]);
+  const registeredToles = useMemo<ToleMasterItem[]>(() => {
+    if (rawToles.length > 0) return rawToles;
+    return BIRENDRANAGAR_WARD_10_TOLES.map((t, idx) => ({
+      id: `default-w10-${idx}`,
+      district: SURKHET_DISTRICT,
+      municipality: "वीरेन्द्रनगर नगरपालिका",
+      ward: "10",
+      tole: t.tole,
+      chairperson: t.chairperson,
+      phone: t.phone,
+      latitude: t.latitude,
+      longitude: t.longitude,
+      remarks: t.remarks,
+      is_active: true,
+    }));
+  }, [rawToles]);
 
-  // Compute customers with their calculated dues and GPS coordinates
+  // Compute customers with their calculated dues and GPS coordinates in O(M + N),
+  // decoupled from live GPS location so vehicle movement never recomputes dues.
   const customersWithDues: CustomerWithDue[] = useMemo(() => {
+    const paidIndex = indexPaidReceiptsByCustomer(allReceipts);
+    const today = todayBS();
     return allPeople.map((person) => {
-      const customerPaidSet = new Set(
-        allReceipts
-          .filter(
-            (r) => r.ward === person.ward && r.card.toLowerCase() === person.card.toLowerCase(),
-          )
-          .flatMap((r) => r.months.map((m) => `${m.year ?? r.year}:${m.m}`)),
-      );
+      const customerPaidSet =
+        paidIndex.get(`${person.ward}:${(person.card || "").toLowerCase()}`) ??
+        new Set<string>();
 
       const autoDues = person.joining_date
-        ? getDueMonths(person.joining_date, customerPaidSet, todayBS())
+        ? getDueMonths(person.joining_date, customerPaidSet, today)
         : [];
       const dueMonths = mergeOpeningDues(autoDues, person.opening_dues, customerPaidSet);
       const monthlyFee = getCustomerTotalRate(person, plans);
@@ -902,16 +927,6 @@ function CollectionMapPage() {
       const overdueCount = dueMonths.filter((d) => d.isOverdue).length;
 
       const loc = resolveCustomerLocation(person);
-
-      let distanceFromDriver: number | undefined;
-      if (driverLocation) {
-        distanceFromDriver = getDistanceInMeters(
-          driverLocation.latitude,
-          driverLocation.longitude,
-          loc.lat,
-          loc.lng,
-        );
-      }
 
       return {
         ...person,
@@ -922,42 +937,119 @@ function CollectionMapPage() {
         displayLat: loc.lat,
         displayLng: loc.lng,
         isApproximateArea: loc.isApproximateArea,
-        distanceFromDriver,
       };
     });
-  }, [allPeople, allReceipts, plans, driverLocation]);
+  }, [allPeople, allReceipts, plans]);
+
+  // All registered Tole pins & People-Master shapes computed once per dataset change
+  const allTolePins = useMemo(
+    () => resolveToleDisplayMarkers(registeredToles, customersWithDues),
+    [registeredToles, customersWithDues],
+  );
+
+  // Filtered Registered Toles (for People Master shapes, pins, & chips)
+  const filteredRegisteredToles = useMemo(() => {
+    const q = deferredSearch.trim().toLowerCase();
+    return registeredToles.filter((t) => {
+      if (t.is_active === false) return false;
+      if (
+        !matchesLocationFilter(t, {
+          district: districtQuery,
+          municipality: municipalityQuery,
+          ward: wardQuery,
+          tole: toleQuery,
+        })
+      ) {
+        return false;
+      }
+      if (q) {
+        const pool =
+          `${t.tole} ${t.landmark || ""} ${t.chairperson || ""} ${t.phone || ""} ${t.district} ${t.municipality} ${t.ward}`.toLowerCase();
+        if (!pool.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [registeredToles, districtQuery, municipalityQuery, wardQuery, toleQuery, deferredSearch]);
+
+  const filteredTolePins = useMemo(() => {
+    const allowedIds = new Set(filteredRegisteredToles.map((t) => t.id));
+    return allTolePins.filter((pin) => allowedIds.has(pin.tole.id));
+  }, [allTolePins, filteredRegisteredToles]);
 
   // Filtered customers for map and list
   const filteredCustomers = useMemo(() => {
+    const q = deferredSearch.trim().toLowerCase();
     return customersWithDues.filter((c) => {
-      if (selectedWard !== "all" && c.ward !== selectedWard) return false;
-      if (selectedTole !== "all" && c.tole.trim() !== selectedTole) return false;
-      if (filterOnlyDues && c.dueAmount <= 0) return false;
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
+      if (
+        !matchesLocationFilter(
+          {
+            district: c.district || SURKHET_DISTRICT,
+            municipality: c.municipality || "वीरेन्द्रनगर नगरपालिका",
+            ward: c.ward,
+            tole: c.tole,
+          },
+          {
+            district: districtQuery,
+            municipality: municipalityQuery,
+            ward: wardQuery,
+            tole: toleQuery,
+          },
+        )
+      ) {
+        return false;
+      }
+      if (statusFilter === "dues" && c.dueAmount <= 0) return false;
+      if (statusFilter === "paid" && (c.dueAmount > 0 || c.home_available === false)) return false;
+      if (statusFilter === "pending_home" && c.home_available !== false) return false;
+      if (q) {
         const matches =
           c.name.toLowerCase().includes(q) ||
           c.card.toLowerCase().includes(q) ||
           c.tole.toLowerCase().includes(q) ||
+          (c.district && c.district.toLowerCase().includes(q)) ||
+          (c.municipality && c.municipality.toLowerCase().includes(q)) ||
+          c.ward.toLowerCase().includes(q) ||
           (c.nature && c.nature.toLowerCase().includes(q)) ||
           (c.phone && c.phone.includes(q));
         if (!matches) return false;
       }
       return true;
     });
-  }, [customersWithDues, selectedWard, selectedTole, filterOnlyDues, searchQuery]);
+  }, [
+    customersWithDues,
+    districtQuery,
+    municipalityQuery,
+    wardQuery,
+    toleQuery,
+    statusFilter,
+    deferredSearch,
+  ]);
 
-  // Homes inside the selected tole — the source of the tole shape on the map.
-  // Deliberately ignores search / "बाँकी मात्र" filters so the outline and the
-  // amount tag never jitter while the user types.
-  const toleShape: ToleShape | null = useMemo(() => {
-    if (selectedTole === "all") return null;
-    const homes = customersWithDues.filter(
-      (c) => (selectedWard === "all" || c.ward === selectedWard) && c.tole.trim() === selectedTole,
+  const activeShapeToleLabel = useMemo(() => {
+    if (selectedTolePin) return selectedTolePin.tole.tole;
+    if (!toleQuery.trim()) return "";
+    const exactReg = filteredRegisteredToles.find(
+      (t) => t.tole.trim().toLowerCase() === toleQuery.trim().toLowerCase(),
     );
-    if (homes.length === 0) return null;
-    return buildToleShape(
-      homes.map((c) => ({
+    return exactReg
+      ? exactReg.tole
+      : filteredRegisteredToles.length === 1
+        ? filteredRegisteredToles[0]!.tole
+        : "";
+  }, [selectedTolePin, toleQuery, filteredRegisteredToles]);
+
+  // Focused tole shape: derived strictly from real-GPS homes so missing-GPS placeholders never distort the hull.
+  const toleShape: ToleShape | null = useMemo(() => {
+    if (!withPeople || !activeShapeToleLabel) return null;
+    const homes = customersWithDues.filter(
+      (c) =>
+        (!wardQuery.trim() || c.ward === wardQuery.trim()) &&
+        c.tole.trim() === activeShapeToleLabel.trim(),
+    );
+    const realGpsHomes = homes.filter((c) => !c.isApproximateArea);
+    if (realGpsHomes.length === 0) return null;
+    const baseShape = buildToleShape(
+      realGpsHomes.map((c) => ({
         card: c.card,
         ward: c.ward,
         name: c.name,
@@ -966,7 +1058,24 @@ function CollectionMapPage() {
         dueAmount: c.dueAmount,
       })),
     );
-  }, [customersWithDues, selectedWard, selectedTole]);
+    const totalDue = homes.reduce(
+      (sum, c) => sum + (Number.isFinite(c.dueAmount) ? c.dueAmount : 0),
+      0,
+    );
+    const topHomes = homes
+      .filter((c) => c.dueAmount > 0)
+      .sort((a, b) => b.dueAmount - a.dueAmount)
+      .slice(0, 10)
+      .map((c) => ({
+        card: c.card,
+        ward: c.ward,
+        name: c.name,
+        lat: c.displayLat,
+        lng: c.displayLng,
+        dueAmount: c.dueAmount,
+      }));
+    return { ...baseShape, totalDue, topHomes };
+  }, [withPeople, activeShapeToleLabel, wardQuery, customersWithDues]);
 
   // Count exact GPS vs approximate Ward area
   const exactGpsCount = useMemo(() => {
@@ -998,12 +1107,15 @@ function CollectionMapPage() {
     const map = L.map(el, {
       center: NEPAL_CENTER,
       zoom: 7,
+      preferCanvas: true,
       zoomControl: true,
       attributionControl: false,
     });
 
+    toleShapesLayerRef.current = L.layerGroup().addTo(map);
     const markersLayer = L.layerGroup().addTo(map);
     markersLayerRef.current = markersLayer;
+    tolePinsLayerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
     setMapReady((v) => (v ? v + 1 : 1));
 
@@ -1040,6 +1152,8 @@ function CollectionMapPage() {
         mapRef.current = null;
       }
       markersLayerRef.current = null;
+      toleShapesLayerRef.current = null;
+      tolePinsLayerRef.current = null;
       driverMarkerRef.current = null;
       routeLineRef.current = null;
       toleShapeLayerRef.current = null;
@@ -1062,52 +1176,11 @@ function CollectionMapPage() {
     return () => timers.forEach(clearTimeout);
   }, [mapFull]);
 
-  // Tile layer switching (OpenFreeMap vector / ESRI satellite / CartoDB raster)
+  // Tile layer switching (raster default; MapLibre GL lazy-loaded only on vector)
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !mapReady) return;
-
-    if (tileLayerRef.current) {
-      try { map.removeLayer(tileLayerRef.current); } catch { /* already removed */ }
-      tileLayerRef.current = null;
-    }
-
-    const cfg = MAP_STYLES[mapStyle] ?? MAP_STYLES.liberty;
-
-    if (cfg.type === "vector") {
-      try {
-        const glLayer = maplibreGL({ style: cfg.url }).addTo(map);
-        tileLayerRef.current = glLayer;
-
-        const maplibreMap = (glLayer as any).getMaplibreMap?.();
-        if (maplibreMap) {
-          maplibreMap.on("error", () => {
-            console.warn("MapLibre runtime error, switching to raster OSM fallback");
-            try { map.removeLayer(glLayer); } catch {}
-            tileLayerRef.current = L.tileLayer(MAP_STYLES.osm.url, {
-              subdomains: MAP_STYLES.osm.subdomains,
-              maxZoom: MAP_STYLES.osm.maxZoom,
-            }).addTo(map);
-          });
-        }
-      } catch (err) {
-        console.warn("MapLibre vector tiles failed, using raster fallback:", err);
-        tileLayerRef.current = L.tileLayer(MAP_STYLES.osm.url, {
-          subdomains: MAP_STYLES.osm.subdomains,
-          maxZoom: MAP_STYLES.osm.maxZoom,
-        }).addTo(map);
-      }
-    } else if (cfg.type === "hybrid") {
-      const base = L.tileLayer(cfg.url, { maxZoom: cfg.maxZoom ?? 19 });
-      const overlay = L.tileLayer(cfg.overlayUrl!, { maxZoom: cfg.maxZoom ?? 19 });
-      tileLayerRef.current = L.layerGroup([base, overlay]).addTo(map);
-    } else {
-      tileLayerRef.current = L.tileLayer(cfg.url, {
-        subdomains: cfg.subdomains,
-        maxZoom: cfg.maxZoom ?? 19,
-        detectRetina: Boolean(cfg.isRetina),
-      }).addTo(map);
-    }
+    return applyMapTileStyle({ L, map, styleKey: mapStyle, tileLayerRef });
   }, [mapReady, mapStyle]);
 
   // Render live team members (other workers) as vehicle cards — real
@@ -1232,6 +1305,37 @@ function CollectionMapPage() {
     }
   }, [driverLocation, mapReady]);
 
+  // Render Registered Toles, accurate People-Master shapes & Landmarks GPS pins
+  useEffect(() => {
+    const map = mapRef.current;
+    const shapeLayer = toleShapesLayerRef.current;
+    const pinLayer = tolePinsLayerRef.current;
+    if (!map || !shapeLayer || !pinLayer || !mapReady) return;
+
+    if (!showTolesOnMap) {
+      shapeLayer.clearLayers();
+      pinLayer.clearLayers();
+      return;
+    }
+
+    renderToleShapesAndPinsOnMap({
+      map,
+      shapeLayer,
+      pinLayer,
+      pins: filteredTolePins,
+      selectedToleId: selectedTolePin?.tole.id,
+      onSelectTole: (pin) => {
+        setSelectedCustomer(null);
+        setSelectedTolePin(pin);
+      },
+    });
+  }, [mapReady, showTolesOnMap, filteredTolePins, selectedTolePin]);
+
+  // Clear selected customer when switched to Tole-shapes-only view
+  useEffect(() => {
+    if (!withPeople) setSelectedCustomer(null);
+  }, [withPeople]);
+
   // Update Customer Bubbles on Map (both exact GPS & Ward area)
   useEffect(() => {
     const map = mapRef.current;
@@ -1239,122 +1343,163 @@ function CollectionMapPage() {
     if (!map || !markersLayer) return;
 
     markersLayer.clearLayers();
+    customerMarkersMapRef.current.clear();
+    if (!withPeople) {
+      prevSelectedKeyRef.current = null;
+      return;
+    }
+
+    const activeSelKey = selectedCustomer ? `${selectedCustomer.ward}:${selectedCustomer.card}` : null;
+    prevSelectedKeyRef.current = activeSelKey;
 
     filteredCustomers.forEach((c) => {
       const lat = c.displayLat;
       const lng = c.displayLng;
-      const isSelected = selectedCustomer?.card === c.card && selectedCustomer?.ward === c.ward;
+      const key = `${c.ward}:${c.card}`;
+      const isSelected = activeSelKey === key;
       const isHomeUnavailable = c.home_available === false;
       const hasDue = c.dueAmount > 0;
 
-      // Determine bubble size based on availability / due amount:
-      let size = 26; // default
-      let color = "#ef4444"; // red
-      let zIndex = 100;
+      let baseSize = 26;
+      let color = "#ef4444";
+      let baseZIndex = 100;
 
       if (isHomeUnavailable) {
-        size = 24;
-        color = "#8b5cf6"; // violet/purple (home not available / pending details)
-        zIndex = 120;
+        baseSize = 24;
+        color = "#8b5cf6";
+        baseZIndex = 120;
       } else if (!hasDue) {
-        size = 18;
-        color = "#10b981"; // green (no due)
-        zIndex = 50;
+        baseSize = 18;
+        color = "#10b981";
+        baseZIndex = 50;
       } else if (c.dueAmount < 2000) {
-        size = 24;
-        color = "#f87171"; // soft red
-        zIndex = 150;
+        baseSize = 24;
+        color = "#f87171";
+        baseZIndex = 150;
       } else if (c.dueAmount < 5000) {
-        size = 30;
-        color = "#ef4444"; // red
-        zIndex = 200;
+        baseSize = 30;
+        color = "#ef4444";
+        baseZIndex = 200;
       } else if (c.dueAmount < 10000) {
-        size = 36;
-        color = "#dc2626"; // deeper red
-        zIndex = 300;
+        baseSize = 36;
+        color = "#dc2626";
+        baseZIndex = 300;
       } else {
-        size = 44;
-        color = "#991b1b"; // big overdue crimson
-        zIndex = 400;
-      }
-
-      if (isSelected) {
-        size += 6;
-        zIndex = 1000;
+        baseSize = 44;
+        color = "#991b1b";
+        baseZIndex = 400;
       }
 
       const compactText = formatCompactAmount(c.dueAmount);
 
-      const bubbleIcon = L.divIcon({
-        className: "customer-due-bubble-container",
-        html: `
-          <div style="position: relative; width: ${size}px; height: ${size}px; cursor: pointer; z-index: ${zIndex};">
-            ${
-              hasDue && c.dueAmount >= 5000
-                ? `<div style="position: absolute; inset: -4px; border-radius: 9999px; background-color: ${color}; opacity: 0.35; animation: ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>`
-                : ""
-            }
-            <div style="
-              width: ${size}px;
-              height: ${size}px;
-              border-radius: 9999px;
-              background-color: ${color};
-              border: ${isSelected ? "3px solid #2563eb" : c.isApproximateArea ? "2px dashed #fbbf24" : "2px solid #ffffff"};
-              box-shadow: 0 4px 10px rgba(0,0,0,0.35);
-              display: flex;
-              align-items: center;
-              justify-content: center;
-              color: #ffffff;
-              font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-              font-weight: 800;
-              font-size: ${size >= 36 ? "11px" : size >= 28 ? "10px" : "9px"};
-              letter-spacing: -0.5px;
-            ">
-              ${compactText}
+      const buildIcon = (sel: boolean) => {
+        const size = sel ? baseSize + 6 : baseSize;
+        const zIndex = sel ? 1000 : baseZIndex;
+        return L.divIcon({
+          className: "customer-due-bubble-container",
+          html: `
+            <div style="position: relative; width: ${size}px; height: ${size}px; cursor: pointer; z-index: ${zIndex};">
+              ${
+                sel
+                  ? `<div style="position: absolute; inset: -4px; border-radius: 9999px; background-color: ${color}; opacity: 0.35; animation: ping 1.8s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>`
+                  : ""
+              }
+              <div style="
+                width: ${size}px;
+                height: ${size}px;
+                border-radius: 9999px;
+                background-color: ${color};
+                border: ${sel ? "3px solid #2563eb" : c.isApproximateArea ? "2px dashed #fbbf24" : "2px solid #ffffff"};
+                box-shadow: 0 4px 10px rgba(0,0,0,0.35);
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                color: #ffffff;
+                font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+                font-weight: 800;
+                font-size: ${size >= 36 ? "11px" : size >= 28 ? "10px" : "9px"};
+                letter-spacing: -0.5px;
+              ">
+                ${compactText}
+              </div>
+              ${
+                natureEmoji(c.nature)
+                  ? `<span style="position: absolute; top: -6px; right: -6px; display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; font-size: 11px; line-height: 1; background-color: #ffffff; border: 1px solid #d4d4d8; border-radius: 9999px; box-shadow: 0 1px 3px rgba(0,0,0,0.3);">${natureEmoji(c.nature)}</span>`
+                  : ""
+              }
+              ${
+                sel
+                  ? `<div style="position: absolute; bottom: -8px; left: 50%; transform: translateX(-50%); width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 6px solid #2563eb;"></div>`
+                  : ""
+              }
+              ${
+                c.isApproximateArea
+                  ? `<div style="position: absolute; top: -14px; left: 50%; transform: translateX(-50%); background-color: #78350f; color: #fef3c7; font-size: 8px; font-weight: bold; padding: 1px 4px; border-radius: 3px; white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,0.3);">वडा ${c.ward}</div>`
+                  : ""
+              }
             </div>
-            ${
-              natureEmoji(c.nature)
-                ? `<span style="position: absolute; top: -6px; right: -6px; display: inline-flex; align-items: center; justify-content: center; min-width: 16px; height: 16px; font-size: 11px; line-height: 1; background-color: #ffffff; border: 1px solid #d4d4d8; border-radius: 9999px; box-shadow: 0 1px 3px rgba(0,0,0,0.3);">${natureEmoji(c.nature)}</span>`
-                : ""
-            }
-            ${
-              isSelected
-                ? `<div style="position: absolute; bottom: -8px; left: 50%; transform: translateX(-50%); width: 0; height: 0; border-left: 5px solid transparent; border-right: 5px solid transparent; border-top: 6px solid #2563eb;"></div>`
-                : ""
-            }
-            ${
-              c.isApproximateArea
-                ? `<div style="position: absolute; top: -14px; left: 50%; transform: translateX(-50%); background-color: #78350f; color: #fef3c7; font-size: 8px; font-weight: bold; padding: 1px 4px; border-radius: 3px; white-space: nowrap; box-shadow: 0 1px 3px rgba(0,0,0,0.3);">वडा ${c.ward}</div>`
-                : ""
-            }
-          </div>
-        `,
-        iconSize: [size, size],
-        iconAnchor: [size / 2, size / 2],
+          `,
+          iconSize: [size, size],
+          iconAnchor: [size / 2, size / 2],
+        });
+      };
+
+      const marker = L.marker([lat, lng], {
+        icon: buildIcon(isSelected),
+        zIndexOffset: isSelected ? 1000 : 0,
       });
+      customerMarkersMapRef.current.set(key, { marker, buildIcon });
 
-      const marker = L.marker([lat, lng], { icon: bubbleIcon });
-
-      // Click customer bubble
       marker.on("click", () => {
+        setSelectedTolePin(null);
         handleSelectCustomer(c);
       });
 
-      // Tooltip hover
       marker.bindTooltip(
-        `<b>${c.name}</b> (कार्ड: ${c.card})<br/>वडा ${c.ward}, ${c.tole}${c.isApproximateArea ? ' <span style="color:#d97706;font-weight:bold;">(वडा क्षेत्र)</span>' : ""}${c.nature ? `<br/>🏷️ व्यवसाय: ${natureEmoji(c.nature)} ${c.nature}` : ""}<br/>${
-          isHomeUnavailable
-            ? `<span style="color:#7c3aed;font-weight:bold;">🟣 घरमा नभेटिएको (Pending Details)</span>`
-            : hasDue
-              ? `<span style="color:#ef4444;font-weight:bold;">बाँकी रकम: रु. ${c.dueAmount.toLocaleString("en-IN")}</span>`
-              : `<span style="color:#10b981;">✓ सबै चुक्ता</span>`
-        }${c.distanceFromDriver !== undefined ? `<br/><span style="color:#2563eb;font-weight:bold;">🚗 दुरी: ${formatDistance(c.distanceFromDriver)}</span>` : ""}`,
-        { direction: "top", offset: [0, -size / 2 - 4] },
+        () => {
+          const dLoc = driverLocationRef.current;
+          const liveDist = dLoc
+            ? getDistanceInMeters(dLoc.latitude, dLoc.longitude, lat, lng)
+            : undefined;
+          return `<b>${c.name}</b> (कार्ड: ${c.card})<br/>वडा ${c.ward}, ${c.tole}${c.isApproximateArea ? ' <span style="color:#d97706;font-weight:bold;">(वडा क्षेत्र)</span>' : ""}${c.nature ? `<br/>🏷️ व्यवसाय: ${natureEmoji(c.nature)} ${c.nature}` : ""}<br/>${
+            isHomeUnavailable
+              ? `<span style="color:#7c3aed;font-weight:bold;">🟣 घरमा नभेटिएको (Pending Details)</span>`
+              : hasDue
+                ? `<span style="color:#ef4444;font-weight:bold;">बाँकी रकम: रु. ${c.dueAmount.toLocaleString("en-IN")}</span>`
+                : `<span style="color:#10b981;">✓ सबै चुक्ता</span>`
+          }${liveDist !== undefined ? `<br/><span style="color:#2563eb;font-weight:bold;">🚗 दुरी: ${formatDistance(liveDist)}</span>` : ""}`;
+        },
+        { direction: "top", offset: [0, -baseSize / 2 - 4] },
       );
 
       markersLayer.addLayer(marker);
     });
-  }, [filteredCustomers, selectedCustomer]);
+    // selectedCustomer is updated in O(1) by the dedicated selection effect below
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [filteredCustomers, withPeople, mapReady]);
+
+  // O(1) pin highlight update on customer tap without clearing 1,275+ markers
+  useEffect(() => {
+    const nextKey = selectedCustomer ? `${selectedCustomer.ward}:${selectedCustomer.card}` : null;
+    const prevKey = prevSelectedKeyRef.current;
+    if (prevKey === nextKey) return;
+
+    if (prevKey) {
+      const prevEntry = customerMarkersMapRef.current.get(prevKey);
+      if (prevEntry) {
+        prevEntry.marker.setIcon(prevEntry.buildIcon(false));
+        prevEntry.marker.setZIndexOffset(0);
+      }
+    }
+    if (nextKey) {
+      const nextEntry = customerMarkersMapRef.current.get(nextKey);
+      if (nextEntry) {
+        nextEntry.marker.setIcon(nextEntry.buildIcon(true));
+        nextEntry.marker.setZIndexOffset(1000);
+      }
+    }
+    prevSelectedKeyRef.current = nextKey;
+  }, [selectedCustomer]);
 
   // Selected tole shape: blue house-to-house chain, hull outline and the
   // amount-to-collect tag popping out of the middle of the shape.
@@ -1378,7 +1523,7 @@ function CollectionMapPage() {
 
     // Fit the view once per tole selection so unrelated re-renders don't
     // keep dragging the map around.
-    const fitKey = `${selectedWard}:${selectedTole}`;
+    const fitKey = `${wardQuery}:${activeShapeToleLabel}`;
     if (lastFittedToleRef.current !== fitKey && toleShape.points.length > 0) {
       lastFittedToleRef.current = fitKey;
       map.fitBounds(L.latLngBounds(toleShape.points), {
@@ -1386,7 +1531,7 @@ function CollectionMapPage() {
         maxZoom: 16,
       });
     }
-  }, [toleShape, selectedWard, selectedTole, mapReady]);
+  }, [toleShape, wardQuery, activeShapeToleLabel, mapReady]);
 
   // Update Route Polyline and Distance Display on Map
   useEffect(() => {
@@ -1564,13 +1709,6 @@ function CollectionMapPage() {
     }
   };
 
-  // Zoom to Nepal view
-  const zoomToNepal = () => {
-    if (mapRef.current) {
-      mapRef.current.flyTo(NEPAL_CENTER, 7, { duration: 1.5 });
-    }
-  };
-
   // Zoom to Birendranagar
   const zoomToBirendranagar = () => {
     if (mapRef.current) {
@@ -1580,6 +1718,7 @@ function CollectionMapPage() {
 
   // Select customer & zoom in to them (never zoom out)
   const handleSelectCustomer = (c: CustomerWithDue) => {
+    setSelectedTolePin(null);
     setSelectedCustomer(c);
     const map = mapRef.current;
     if (!map) return;
@@ -1692,11 +1831,13 @@ function CollectionMapPage() {
               <span className="text-muted-foreground font-semibold">
                 • कुल बाँकी: <b className="text-destructive font-mono">{money(totalDuesAmount)}</b> ({customersWithDueCount} ग्राहक)
               </span>
-              {selectedWard !== "all" && (
-                <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-bold">वडा {selectedWard}</span>
+              {wardQuery.trim() && (
+                <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-bold">वडा {wardQuery}</span>
               )}
-              {selectedTole !== "all" && (
-                <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-bold">{selectedTole}</span>
+              {(activeShapeToleLabel || toleQuery.trim()) && (
+                <span className="rounded bg-muted px-1.5 py-0.5 text-[11px] font-bold">
+                  {activeShapeToleLabel || toleQuery}
+                </span>
               )}
             </div>
             <Button
@@ -1708,122 +1849,85 @@ function CollectionMapPage() {
               title="कन्ट्रोल तथा विवरण बार देखाउनुहोस्"
             >
               <Eye className="size-3.5" />
-              <span>कन्ट्रोल देखाउनुहोस् (Show Controls)</span>
+              <span>कन्ट्रोल देखाउनुहोस्</span>
             </Button>
           </div>
         )}
 
-        {/* Top Controls & Metrics Bar */}
+        {/* Professional Top Action & KPI Bar */}
         {!hideTopBar && (
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border bg-card p-3 shadow-xs animate-in fade-in">
-            {/* Left: Quick Metrics */}
-            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card p-2.5 shadow-xs animate-in fade-in">
+            {/* Left: Clean KPI Metrics */}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
               <div className="flex items-center gap-1.5 rounded-lg bg-destructive/10 border border-destructive/20 px-2.5 py-1 text-destructive font-bold">
                 <span className="size-2 rounded-full bg-destructive animate-pulse" />
-                <span>कुल बाँकी: {money(totalDuesAmount)}</span>
+                <span>बाँकी: {money(totalDuesAmount)}</span>
               </div>
               <div className="flex items-center gap-1 rounded-lg bg-muted px-2.5 py-1 text-muted-foreground font-semibold">
                 <AlertTriangle className="size-3 text-warning" />
-                <span>{customersWithDueCount} ग्राहकको बक्यौता</span>
+                <span>{np(customersWithDueCount)} ग्राहक</span>
               </div>
-              <div className="flex items-center gap-1 rounded-lg bg-muted px-2.5 py-1 text-muted-foreground font-semibold">
+              <div className="hidden sm:flex items-center gap-1 rounded-lg bg-muted px-2.5 py-1 text-muted-foreground font-semibold">
                 <MapPin className="size-3 text-primary" />
                 <span>
-                  {filteredCustomers.length} नक्सामा ({exactGpsCount > 0 ? `${exactGpsCount} GPS` : ""}
-                  {exactGpsCount > 0 && approximateCount > 0 ? " • " : ""}
-                  {approximateCount > 0 ? `${approximateCount} वडा क्षेत्र` : ""})
+                  {np(filteredCustomers.length)} मध्ये {np(exactGpsCount)} GPS
                 </span>
               </div>
+              {liveMembers.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const m = liveMembers[0];
+                    if (m && mapRef.current) mapRef.current.flyTo([m.lat, m.lng], 16, { duration: 0.9 });
+                  }}
+                  className="flex items-center gap-1 rounded-full bg-info/10 border border-info/30 px-2 py-0.5 text-[11px] font-bold text-info hover:bg-info/20"
+                  title="लाइभ टोली भएको स्थानमा जुम गर्नुहोस्"
+                >
+                  <span>🚚 {np(liveMembers.length)} टोली लाइभ</span>
+                </button>
+              )}
             </div>
 
-            {/* Right: Driver Location & Map Action Buttons */}
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Hide All Top Bar button to maximize map size */}
+            {/* Right: Essential Field Controls (No duplicates) */}
+            <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 type="button"
                 size="sm"
-                variant="outline"
-                onClick={() => setHideTopBar(true)}
-                className="h-8 px-2.5 text-xs font-bold gap-1.5 text-destructive hover:bg-destructive/10 border-destructive/30"
-                title="यो सम्पूर्ण बार लुकाएर नक्सा ठूलो पार्नुहोस् (Hide All & Expand Map)"
-              >
-                <EyeOff className="size-3.5" />
-                <span>सबै लुकाउनुहोस् (Hide All)</span>
-              </Button>
-
-              {/* Ward filter dropdown */}
-              <SearchSelect
-                className="w-36"
-                value={selectedWard}
-                onChange={(v) => {
-                  setSelectedWard(v);
-                  setSelectedTole("all");
-                }}
-                placeholder="सबै वडा (All Wards)"
-                options={[
-                  { value: "all", label: "सबै वडा (All Wards)" },
-                  ...Array.from({ length: 16 }, (_, i) => ({ value: String(i + 1), label: `वडा नं. ${i + 1}` })),
-                ]}
-              />
-
-              {/* Tole filter dropdown */}
-              <SearchSelect
-                className="w-36"
-                value={selectedTole}
-                onChange={(v) => setSelectedTole(v)}
-                placeholder="सबै टोल (All Toles)"
-                options={[
-                  { value: "all", label: "सबै टोल (All Toles)" },
-                  ...toleOptions.map((t) => ({ value: t, label: t })),
-                ]}
-              />
-
-              {/* Hide/Show Map Overlays Button */}
-              <Button
-                type="button"
-                size="sm"
-                variant={hideBoxes ? "secondary" : "outline"}
-                onClick={() => setHideBoxes((v) => !v)}
+                variant={filterPanelOpen ? "secondary" : "outline"}
+                onClick={() => setFilterPanelOpen((v) => !v)}
                 className={`h-8 px-2.5 text-xs font-bold gap-1.5 ${
-                  hideBoxes ? "border-primary/50 bg-primary/10 text-primary" : "text-muted-foreground"
+                  filterPanelOpen ? "border-primary/40 text-primary" : ""
                 }`}
-                title={hideBoxes ? "नक्सामा बक्सहरू देखाउनुहोस् (Show Boxes)" : "नक्सामा बक्सहरू लुकाउनुहोस् (Hide Boxes)"}
               >
-                {hideBoxes ? <Eye className="size-3.5 text-primary" /> : <EyeOff className="size-3.5" />}
-                <span>{hideBoxes ? "बक्स देखाउनुहोस्" : "लुकाउनुहोस्"}</span>
+                <SlidersHorizontal className="size-3.5" />
+                <span>फिल्टर</span>
+                {(districtQuery ||
+                  municipalityQuery ||
+                  wardQuery ||
+                  toleQuery ||
+                  searchQuery ||
+                  statusFilter !== "dues") && (
+                  <Badge variant="default" className="ml-0.5 h-4 px-1 text-[10px]">
+                    सक्रिय
+                  </Badge>
+                )}
               </Button>
 
-              {/* Refresh Button */}
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => query.refetch()}
-                className="h-8 px-2 text-xs font-bold gap-1 text-primary hover:bg-primary/10"
-                title="ग्राहक तथा बक्यौता विवरण ताजा गर्नुहोस् (Refresh)"
-              >
-                <RotateCw className="size-3.5" /> ताजा
-              </Button>
-
-              {/* Driver Location Toggle Button */}
               <Button
                 type="button"
                 size="sm"
                 variant={trackingLocation ? "default" : "outline"}
                 onClick={toggleLocationTracking}
-                className={`gap-1.5 text-xs font-bold ${
+                className={`h-8 gap-1.5 text-xs font-bold ${
                   trackingLocation
-                    ? "bg-info hover:bg-info/90 text-info-foreground shadow-md"
+                    ? "bg-info hover:bg-info/90 text-info-foreground shadow-sm"
                     : "border-primary/40 text-primary hover:bg-primary/10"
                 }`}
               >
                 <LocateFixed className={`size-3.5 ${trackingLocation ? "animate-spin" : ""}`} />
-                {trackingLocation
-                  ? "लोकेसन सक्रिय छ (GPS ON)"
-                  : "मेरो लोकेसन सुरु गर्नुहोस् (Access GPS)"}
+                {trackingLocation ? "GPS सक्रिय" : "GPS सुरु"}
               </Button>
 
-              {/* Manual Placement Button */}
               <Button
                 type="button"
                 size="sm"
@@ -1832,7 +1936,7 @@ function CollectionMapPage() {
                   setSettingDriverMode(!settingDriverMode);
                   if (!settingDriverMode) {
                     setLocationError("");
-                    setLocatingStatus("👉 नक्सामा चालक/गाडी भएको ठाउँमा क्लिक गर्नुहोस्...");
+                    setLocatingStatus("👉 नक्सामा गाडी भएको ठाउँमा क्लिक गर्नुहोस्...");
                   } else {
                     setLocatingStatus("");
                   }
@@ -1841,7 +1945,7 @@ function CollectionMapPage() {
                 title="नक्सामा जहाँ हुनुहुन्छ त्यहाँ क्लिक गरेर गाडी राख्न सक्नुहुन्छ"
               >
                 <MousePointer className="size-3.5" />
-                {settingDriverMode ? "नक्सामा थिच्नुहोस्..." : "📍 नक्सामा गाडी राख्नुहोस्"}
+                <span>{settingDriverMode ? "नक्सामा थिच्नुहोस्..." : "गाडी राख्नुहोस्"}</span>
               </Button>
 
               {driverLocation && (
@@ -1853,31 +1957,30 @@ function CollectionMapPage() {
                   className="h-8 text-xs gap-1 text-info border-info/50 hover:bg-info/10"
                   title="गाडी भएको ठाउँमा जानुहोस्"
                 >
-                  <Car className="size-3.5" /> म भएको ठाउँ
+                  <Car className="size-3.5" /> मेरो स्थान
                 </Button>
               )}
 
-              {/* Quick Zoom Buttons */}
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
                 onClick={zoomToBirendranagar}
-                className="h-8 text-xs gap-1"
-                title="वीरेन्द्रनगर जुम"
+                className="h-8 px-2 text-xs gap-1"
+                title="वीरेन्द्रनगर केन्द्र"
               >
-                <Compass className="size-3.5 text-primary" /> वीरेन्द्रनगर
+                <Compass className="size-3.5 text-primary" />
               </Button>
 
               <Button
                 type="button"
                 size="sm"
                 variant="ghost"
-                onClick={zoomToNepal}
-                className="h-8 text-xs gap-1 text-muted-foreground"
-                title="सम्पूर्ण नेपाल दृश्य"
+                onClick={() => query.refetch()}
+                className="h-8 px-2 text-xs text-primary hover:bg-primary/10"
+                title="ताजा गर्नुहोस् (Refresh)"
               >
-                नेपाल नक्सा
+                <RotateCw className="size-3.5" />
               </Button>
 
               <Button
@@ -1885,12 +1988,85 @@ function CollectionMapPage() {
                 size="sm"
                 variant={sidebarOpen ? "secondary" : "outline"}
                 onClick={() => setSidebarOpen(!sidebarOpen)}
-                className="h-8 text-xs gap-1"
+                className="h-8 text-xs gap-1 font-bold"
               >
-                <Filter className="size-3" /> ग्राहक सूची ({filteredCustomers.length})
+                <Filter className="size-3" /> सूची ({np(filteredCustomers.length)})
+              </Button>
+
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setHideTopBar(true)}
+                className="h-8 px-2 text-xs text-muted-foreground hover:text-foreground"
+                title="नक्सा ठूलो पार्न माथिको बार लुकाउनुहोस्"
+              >
+                <EyeOff className="size-3.5" />
               </Button>
             </div>
           </div>
+        )}
+
+        {/* Unified Open Filter Bar (with People / Tole Shapes / District / Municipality / Ward / Tole / Search) */}
+        {!hideTopBar && (
+          <MapFilterPanel
+            open={filterPanelOpen}
+            idPrefix="coll"
+            people={allPeople}
+            registeredToles={registeredToles}
+            districtQuery={districtQuery}
+            setDistrictQuery={setDistrictQuery}
+            municipalityQuery={municipalityQuery}
+            setMunicipalityQuery={setMunicipalityQuery}
+            wardQuery={wardQuery}
+            setWardQuery={setWardQuery}
+            toleQuery={toleQuery}
+            setToleQuery={(v) => {
+              setToleQuery(v);
+              setSelectedTolePin(null);
+            }}
+            searchQuery={searchQuery}
+            setSearchQuery={setSearchQuery}
+            statusFilter={statusFilter}
+            setStatusFilter={setStatusFilter}
+            statusOptions={[
+              { value: "dues", label: "🔴 बाँकी बक्यौता मात्र" },
+              { value: "all", label: "सबै ग्राहक" },
+              { value: "paid", label: "🟢 चुक्ता मात्र" },
+              { value: "pending_home", label: "🟣 घरमा नभेटिएको" },
+            ]}
+            withPeople={withPeople}
+            setWithPeople={setWithPeople}
+            showTolesOnMap={showTolesOnMap}
+            setShowTolesOnMap={setShowTolesOnMap}
+            filteredPeopleCount={filteredCustomers.length}
+            tolePins={filteredTolePins}
+            selectedTolePin={selectedTolePin}
+            onSelectTolePin={(pin) => {
+              setSelectedCustomer(null);
+              setSelectedTolePin(pin);
+              setShowTolesOnMap(true);
+              if (mapRef.current) {
+                if (pin.shape && pin.shape.points.length > 0) {
+                  mapRef.current.fitBounds(L.latLngBounds(pin.shape.points), {
+                    padding: [55, 55],
+                    maxZoom: 17,
+                  });
+                } else {
+                  mapRef.current.flyTo([pin.trueLat, pin.trueLng], 15.5, { duration: 0.7 });
+                }
+              }
+            }}
+            onClearAll={() => {
+              setDistrictQuery("");
+              setMunicipalityQuery("");
+              setWardQuery("");
+              setToleQuery("");
+              setSearchQuery("");
+              setStatusFilter("dues");
+              setSelectedTolePin(null);
+            }}
+          />
         )}
 
       {locatingStatus && (
@@ -1937,7 +2113,7 @@ function CollectionMapPage() {
           className={`h-full w-full bg-muted ${settingDriverMode ? "cursor-crosshair" : ""}`}
         />
 
-        {/* Map view controls: navigate, hide boxes, map style */}
+        {/* Clean Map View Controls (Navigate, Legend toggle, Map Style) */}
         <div className="absolute top-3 right-3 z-[1001] flex items-center gap-1.5 bg-card/95 backdrop-blur-md p-1 pl-1.5 rounded-full border border-border shadow-md">
           {selectedCustomer && (
             <button
@@ -1951,22 +2127,20 @@ function CollectionMapPage() {
           )}
           <button
             type="button"
-            title={hideBoxes ? "बक्सहरू देखाउनुहोस् (Show info boxes)" : "नक्सामा बक्सहरू लुकाउनुहोस् (Hide boxes)"}
-            onClick={() => setHideBoxes((v) => !v)}
-            className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition-all flex items-center gap-1.5 ${
-              hideBoxes
+            title="नक्सा संकेत (Legend) खोल्नुहोस्/बन्द गर्नुहोस्"
+            onClick={() => setLegendOpen((v) => !v)}
+            className={`rounded-full p-1.5 text-xs font-bold transition-all ${
+              legendOpen
                 ? "bg-primary text-primary-foreground shadow-xs"
-                : "bg-muted/70 hover:bg-muted text-foreground border border-border/60"
+                : "bg-muted/70 hover:bg-muted text-foreground"
             }`}
           >
-            {hideBoxes ? <Eye className="size-3.5" /> : <EyeOff className="size-3.5" />}
-            <span>{hideBoxes ? "बक्स देखाउनुहोस्" : "लुकाउनुहोस्"}</span>
+            <Info className="size-3.5" />
           </button>
-          {/* Map Style Selector */}
           <select
             value={mapStyle}
             onChange={(e) => setMapStyle(e.target.value as MapStyleKey)}
-            className="max-w-[155px] sm:max-w-[175px] truncate rounded-full bg-card px-2 py-1 text-[11px] text-foreground border border-border/80 hover:bg-accent cursor-pointer focus:outline-none"
+            className="max-w-[145px] sm:max-w-[165px] truncate rounded-full bg-card px-2 py-1 text-[11px] text-foreground border border-border/80 hover:bg-accent cursor-pointer focus:outline-none"
             title="नक्सा प्रकार छान्नुहोस् (Select map style)"
           >
             {MAP_STYLE_GROUPS.map((group) => (
@@ -1977,93 +2151,69 @@ function CollectionMapPage() {
               </optgroup>
             ))}
           </select>
+          <button
+            type="button"
+            title={mapFull ? "Exit Fullscreen" : "Fullscreen Map"}
+            onClick={toggleMapFullscreen}
+            className="rounded-full p-1.5 text-foreground bg-muted/70 hover:bg-muted transition-all"
+          >
+            {mapFull ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+          </button>
         </div>
 
-        {/* Live team members on this route (updates in real time; works in fullscreen) */}
-        {liveMembers.length > 0 && !hideBoxes && (
-          <div className="absolute bottom-3 right-3 z-[1000] max-w-[220px] rounded-lg border border-border/80 bg-card/95 p-2.5 text-[11px] shadow-lg backdrop-blur-md">
-            <div className="mb-1.5 flex items-center gap-1 font-bold text-foreground">
-              <Car className="size-3.5 text-info" />
-              <span>लाइभ टोली ({liveMembers.length})</span>
-            </div>
-            <div className="space-y-1 text-muted-foreground">
-              {liveMembers.map((m) => {
-                const st = TEAM_ROLE_STYLE[m.role] ?? TEAM_ROLE_STYLE.other;
-                return (
-                  <div key={m.userId} className="flex items-center gap-1.5">
-                    <span
-                      className="flex size-5 shrink-0 items-center justify-center rounded-md text-[10px]"
-                      style={{ background: st.color }}
-                    >
-                      {st.emoji}
-                    </span>
-                    <span className="truncate font-semibold text-foreground">
-                      {m.name || st.label}
-                    </span>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Floating Bubble Legend on Top-Left (hidden while the tole panel shows) */}
-        {!hideBoxes && !toleShape && (
-        <div className="absolute top-3 left-3 z-[1000] rounded-lg bg-card/95 backdrop-blur-md p-2.5 shadow-lg border border-border/80 text-[11px] max-w-[210px]">
-          <div className="font-bold text-foreground mb-1.5 flex items-center gap-1">
-            <span className="size-2 rounded-full bg-destructive" />
-            <span>बक्यौता रकम अनुसार बबल (Dues)</span>
-          </div>
-          <div className="space-y-1 text-muted-foreground">
-            <div className="flex items-center gap-2">
-              <span className="size-6 rounded-full bg-destructive text-destructive-foreground font-mono text-[9px] font-bold flex items-center justify-center shrink-0">
-                15k
-              </span>
-              <span>धेरै बक्यौता (&gt; १० हजार)</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="size-5 rounded-full bg-destructive text-destructive-foreground font-mono text-[8px] font-bold flex items-center justify-center shrink-0">
-                5k
-              </span>
-              <span>मध्यम (५ - १० हजार)</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="size-4 rounded-full bg-destructive/60 text-destructive-foreground font-mono text-[7px] font-bold flex items-center justify-center shrink-0">
-                1k
-              </span>
-              <span>सामान्य (&lt; ५ हजार)</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="size-3 rounded-full bg-success shrink-0" />
-              <span>चुक्ता / कुनै बाँकी छैन</span>
-            </div>
-          </div>
-          <div className="mt-2 pt-2 border-t border-border/60 text-[10px] text-muted-foreground">
-            <div className="flex items-center gap-1.5">
-              <span className="size-2.5 rounded-full border border-warning bg-warning/20" />
-              <span>पहेँलो किनारा: वडा/टोल क्षेत्र</span>
-            </div>
-            <div className="flex items-center gap-1.5 mt-0.5">
-              <span className="size-2.5 rounded-full border border-white bg-destructive" />
-              <span>सेतो किनारा: निश्चित GPS पिन</span>
-            </div>
-          </div>
-        </div>
-        )}
-
-        {/* Selected tole panel: total amount to collect + top-10 homes to pay.
-            The amount itself also floats on the shape as a blue tag; clicking a
-            row leaves the map and opens the receipt screen for that home. */}
-        {!hideBoxes && toleShape && (
-          <div className="absolute top-3 left-3 z-[1000] w-[250px] max-h-[70%] overflow-y-auto rounded-lg border border-primary/40 bg-card/95 p-2.5 text-[11px] shadow-lg backdrop-blur-md">
-            <div className="mb-1.5 flex items-center justify-between gap-2">
-              <span className="flex min-w-0 items-center gap-1 font-bold text-foreground">
-                <Wallet className="size-3.5 shrink-0 text-destructive" />
-                <span className="truncate">टोल: {selectedTole}</span>
+        {/* Collapsible Legend Pill (hidden by default so map stays uncluttered) */}
+        {legendOpen && !toleShape && (
+          <div className="absolute top-3 left-3 z-[1000] rounded-lg bg-card/95 backdrop-blur-md p-2.5 shadow-lg border border-border/80 text-[11px] max-w-[210px]">
+            <div className="font-bold text-foreground mb-1.5 flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1">
+                <span className="size-2 rounded-full bg-destructive" />
+                <span>बक्यौता संकेत</span>
               </span>
               <button
                 type="button"
-                onClick={() => setSelectedTole("all")}
+                onClick={() => setLegendOpen(false)}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-3" />
+              </button>
+            </div>
+            <div className="space-y-1 text-muted-foreground">
+              <div className="flex items-center gap-2">
+                <span className="size-4 rounded-full bg-destructive text-white text-[8px] font-bold flex items-center justify-center shrink-0">
+                  5k+
+                </span>
+                <span>बाँकी बक्यौता</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="size-3 rounded-full bg-success shrink-0" />
+                <span>चुक्ता / बाँकी छैन</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="size-3 rounded-full bg-[#8b5cf6] shrink-0" />
+                <span>घरमा नभेटिएको</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="size-3 rounded border-2 border-indigo-600 bg-indigo-500/20 shrink-0" />
+                <span>टोल वास्तविक आकार (GPS)</span>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Selected tole panel: total amount to collect + top-10 homes to pay */}
+        {toleShape && (
+          <div className="absolute top-3 left-3 z-[1000] w-[245px] max-h-[65%] overflow-y-auto rounded-lg border border-primary/40 bg-card/95 p-2.5 text-[11px] shadow-lg backdrop-blur-md">
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-1 font-bold text-foreground">
+                <Wallet className="size-3.5 shrink-0 text-destructive" />
+                <span className="truncate">टोल: {activeShapeToleLabel}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setToleQuery("");
+                  setSelectedTolePin(null);
+                }}
                 className="rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
                 title="टोल छान्न बन्द गर्नुहोस्"
               >
@@ -2115,6 +2265,31 @@ function CollectionMapPage() {
               घरमा क्लिक गरेर सीधै रसिद काट्नुहोस् →
             </p>
           </div>
+        )}
+
+        {/* Selected Registered Tole Overlay Card */}
+        {selectedTolePin && !selectedCustomer && (
+          <SelectedToleOverlayCard
+            pin={selectedTolePin}
+            onClose={() => setSelectedTolePin(null)}
+            onZoomShape={() => {
+              const map = mapRef.current;
+              if (!map) return;
+              if (selectedTolePin.shape && selectedTolePin.shape.points.length > 0) {
+                map.fitBounds(L.latLngBounds(selectedTolePin.shape.points), {
+                  padding: [45, 45],
+                  maxZoom: 17,
+                });
+              } else {
+                map.flyTo([selectedTolePin.trueLat, selectedTolePin.trueLng], 16, { duration: 0.7 });
+              }
+            }}
+            onFilterOnlyThisTole={() => {
+              setWardQuery(selectedTolePin.tole.ward);
+              setToleQuery(selectedTolePin.tole.tole);
+              setMunicipalityQuery(selectedTolePin.tole.municipality);
+            }}
+          />
         )}
 
         {/* Setting Driver Mode Alert Banner on Map */}
@@ -2184,27 +2359,37 @@ function CollectionMapPage() {
                 <span className="font-mono text-sm font-bold text-foreground">
                   {money(selectedCustomer.monthlyFee)}/महिना
                 </span>
-                {selectedCustomer.distanceFromDriver !== undefined ? (
-                  <div className="mt-1 pt-1 border-t border-border/60">
-                    <span className="block text-xs font-extrabold text-info">
-                      📍 {formatDistance(selectedCustomer.distanceFromDriver)} टाढा
-                    </span>
-                    <span className="block text-[10px] text-muted-foreground">
-                      {formatDrivingTime(selectedCustomer.distanceFromDriver)}
-                    </span>
-                  </div>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSettingDriverMode(true);
-                      setLocatingStatus("👉 नक्सामा चालक/गाडी भएको ठाउँमा क्लिक गर्नुहोस्...");
-                    }}
-                    className="mt-1 text-[10px] font-bold text-info hover:underline"
-                  >
-                    + गाडीको स्थान तोक्नुहोस्
-                  </button>
-                )}
+                {(() => {
+                  const selectedDist = driverLocation
+                    ? getDistanceInMeters(
+                        driverLocation.latitude,
+                        driverLocation.longitude,
+                        selectedCustomer.displayLat,
+                        selectedCustomer.displayLng,
+                      )
+                    : undefined;
+                  return selectedDist !== undefined ? (
+                    <div className="mt-1 pt-1 border-t border-border/60">
+                      <span className="block text-xs font-extrabold text-info">
+                        📍 {formatDistance(selectedDist)} टाढा
+                      </span>
+                      <span className="block text-[10px] text-muted-foreground">
+                        {formatDrivingTime(selectedDist)}
+                      </span>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSettingDriverMode(true);
+                        setLocatingStatus("👉 नक्सामा चालक/गाडी भएको ठाउँमा क्लिक गर्नुहोस्...");
+                      }}
+                      className="mt-1 text-[10px] font-bold text-info hover:underline"
+                    >
+                      + गाडीको स्थान तोक्नुहोस्
+                    </button>
+                  );
+                })()}
               </div>
             </div>
 
@@ -2270,40 +2455,21 @@ function CollectionMapPage() {
 
             <div className="flex-1 overflow-y-auto">
               <>
-                <div className="p-3 border-b space-y-2 bg-muted/20">
-                  <div className="relative">
-                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground" />
-                    <input
-                      className="w-full rounded-md border bg-background pl-8 pr-3 py-1.5 text-xs text-foreground focus:outline-none focus:border-primary"
-                      placeholder="नाम, कार्ड वा टोल खोज्नुहोस्..."
-                      value={searchQuery}
-                      onChange={(e) => setSearchQuery(e.target.value)}
-                    />
-                  </div>
-
-                  <div className="flex items-center justify-between text-xs">
-                    <label className="flex items-center gap-1.5 cursor-pointer text-muted-foreground">
-                      <input
-                        type="checkbox"
-                        checked={filterOnlyDues}
-                        onChange={(e) => setFilterOnlyDues(e.target.checked)}
-                        className="rounded border"
-                      />
-                      <span>बाँकी बक्यौता मात्र</span>
-                    </label>
-
-                    <SearchSelect
-                      className="w-32"
-                      value={ward}
-                      onChange={(v) => setWard(v)}
-                      placeholder="सबै वडा (All)"
-                      options={[
-                        { value: "", label: "सबै वडा (All)" },
-                        ...Array.from({ length: 16 }, (_, i) => ({ value: String(i + 1), label: `वडा ${i + 1}` })),
-                      ]}
-                    />
-                  </div>
-                </div>
+            <div className="p-3 border-b bg-muted/20 flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-muted-foreground">
+                फिल्टर अनुसार {np(filteredCustomers.length)} ग्राहक
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  setHideTopBar(false);
+                  setFilterPanelOpen(true);
+                }}
+                className="font-bold text-primary hover:underline"
+              >
+                फिल्टर सम्पादन
+              </button>
+            </div>
 
                 {/* Scrollable Customer Rows */}
                 <div className="flex-1 overflow-y-auto divide-y divide-border">
@@ -2312,69 +2478,92 @@ function CollectionMapPage() {
                       कुनै ग्राहक फेला परेन।
                     </div>
                   ) : (
-                    filteredCustomers.map((c) => {
-                      const isSelected =
-                        selectedCustomer?.card === c.card && selectedCustomer?.ward === c.ward;
+                    <>
+                      {filteredCustomers.slice(0, sidebarLimit).map((c) => {
+                        const isSelected =
+                          selectedCustomer?.card === c.card && selectedCustomer?.ward === c.ward;
+                        const rowDist = driverLocation
+                          ? getDistanceInMeters(
+                              driverLocation.latitude,
+                              driverLocation.longitude,
+                              c.displayLat,
+                              c.displayLng,
+                            )
+                          : undefined;
 
-                      return (
-                        <div
-                          key={`${c.ward}-${c.card}`}
-                          onClick={() => handleSelectCustomer(c)}
-                          className={`p-3 text-xs cursor-pointer transition-colors hover:bg-accent/60 ${
-                            isSelected ? "bg-primary/10 border-l-4 border-primary" : ""
-                          }`}
-                        >
-                          <div className="flex items-start justify-between gap-1">
-                            <div>
-                              <div className="font-bold text-foreground flex items-center gap-1.5">
-                                <span>{c.name}</span>
-                                {!c.isApproximateArea ? (
-                                  <span title="निश्चित GPS पिन">
-                                    <MapPin className="size-3 text-success" />
-                                  </span>
-                                ) : (
-                                  <span
-                                    title="वडा क्षेत्र अनुसार"
-                                    className="text-[10px] text-warning font-normal"
-                                  >
-                                    (वडा {c.ward})
+                        return (
+                          <div
+                            key={`${c.ward}-${c.card}`}
+                            onClick={() => handleSelectCustomer(c)}
+                            className={`p-3 text-xs cursor-pointer transition-colors hover:bg-accent/60 ${
+                              isSelected ? "bg-primary/10 border-l-4 border-primary" : ""
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-1">
+                              <div>
+                                <div className="font-bold text-foreground flex items-center gap-1.5">
+                                  <span>{c.name}</span>
+                                  {!c.isApproximateArea ? (
+                                    <span title="निश्चित GPS पिन">
+                                      <MapPin className="size-3 text-success" />
+                                    </span>
+                                  ) : (
+                                    <span
+                                      title="वडा क्षेत्र अनुसार"
+                                      className="text-[10px] text-warning font-normal"
+                                    >
+                                      (वडा {c.ward})
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-[11px] text-muted-foreground">
+                                  कार्ड: <b>{c.card}</b> • वडा {c.ward}, {c.tole}
+                                </div>
+                              </div>
+
+                              <div className="text-right">
+                                <span
+                                  className={`font-mono font-bold block ${
+                                    c.dueAmount > 0
+                                      ? "text-destructive"
+                                      : "text-success"
+                                  }`}
+                                >
+                                  {c.dueAmount > 0 ? money(c.dueAmount) : "चुक्ता"}
+                                </span>
+                                {rowDist !== undefined && (
+                                  <span className="text-[10px] font-semibold text-info">
+                                    {formatDistance(rowDist)}
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[11px] text-muted-foreground">
-                                कार्ड: <b>{c.card}</b> • वडा {c.ward}, {c.tole}
-                              </div>
                             </div>
 
-                            <div className="text-right">
-                              <span
-                                className={`font-mono font-bold block ${
-                                  c.dueAmount > 0
-                                    ? "text-destructive"
-                                    : "text-success"
-                                }`}
-                              >
-                                {c.dueAmount > 0 ? money(c.dueAmount) : "चुक्ता"}
-                              </span>
-                              {c.distanceFromDriver !== undefined && (
-                                <span className="text-[10px] font-semibold text-info">
-                                  {formatDistance(c.distanceFromDriver)}
+                            {c.dueMonths.length > 0 && (
+                              <div className="mt-1 flex items-center justify-between text-[10px] text-muted-foreground">
+                                <span>{c.dueMonths.length} महिना बाँकी</span>
+                                <span className="text-primary font-semibold flex items-center gap-0.5">
+                                  नक्सामा दुरी हेर्नुहोस् <ChevronRight className="size-3" />
                                 </span>
-                              )}
-                            </div>
+                              </div>
+                            )}
                           </div>
-
-                          {c.dueMonths.length > 0 && (
-                            <div className="mt-1 flex items-center justify-between text-[10px] text-muted-foreground">
-                              <span>{c.dueMonths.length} महिना बाँकी</span>
-                              <span className="text-primary font-semibold flex items-center gap-0.5">
-                                नक्सामा दुरी हेर्नुहोस् <ChevronRight className="size-3" />
-                              </span>
-                            </div>
-                          )}
+                        );
+                      })}
+                      {filteredCustomers.length > sidebarLimit && (
+                        <div className="p-3 text-center">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs w-full"
+                            onClick={() => setSidebarLimit((n) => n + 150)}
+                          >
+                            थप लोड गर्नुहोस् ({np(filteredCustomers.length - sidebarLimit)} बाँकी)
+                          </Button>
                         </div>
-                      );
-                    })
+                      )}
+                    </>
                   )}
                 </div>
               </>

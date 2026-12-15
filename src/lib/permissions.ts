@@ -43,6 +43,13 @@ export const APP_NAV_PAGES: AppNavPage[] = [
     description: "ग्राहक विवरण, कार्ड, टोल, र पान नम्बर",
   },
   {
+    path: "/toles",
+    label: "Tole Master",
+    nepaliLabel: "टोल मास्टर",
+    category: "MASTER SETUP",
+    description: "जिल्ला, नगरपालिका, वडा अनुसार आधिकारिक टोल दर्ता र अपलोड",
+  },
+  {
     path: "/members",
     label: "Members & Staff",
     nepaliLabel: "सदस्य तथा कर्मचारी",

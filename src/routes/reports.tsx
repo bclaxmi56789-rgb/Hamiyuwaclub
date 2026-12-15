@@ -255,15 +255,23 @@ function InstitutionalReportsPage() {
     const fyStart = fyRange ? fyRange.start : `${selectedYear}/04/01`;
     const fyEnd = fyRange ? fyRange.end : `${selectedYear + 1}/03/32`;
 
+    // O(M) pre-index FY receipts by `${ward}:${cardLower}` once instead of O(N*M) scanning
+    const fyReceiptsIndex = new Map<string, { count: number; total: number }>();
+    for (const r of fyReceipts) {
+      const key = `${r.ward}:${(r.card || "").toLowerCase()}`;
+      const prev = fyReceiptsIndex.get(key) ?? { count: 0, total: 0 };
+      prev.count += 1;
+      prev.total += Number(r.total) || 0;
+      fyReceiptsIndex.set(key, prev);
+    }
+
     return scopedPeople.map((p, idx) => {
       const monthlyRate = getCustomerTotalRate(p, allPlans);
 
       // Customer's receipts in this fiscal year
-      const custReceipts = fyReceipts.filter(
-        (r) => r.ward === p.ward && (r.card || "").toLowerCase() === (p.card || "").toLowerCase(),
-      );
-      const custReceiptsCount = custReceipts.length;
-      const custCollected = custReceipts.reduce((sum, r) => sum + (Number(r.total) || 0), 0);
+      const custStat = fyReceiptsIndex.get(`${p.ward}:${(p.card || "").toLowerCase()}`);
+      const custReceiptsCount = custStat?.count ?? 0;
+      const custCollected = custStat?.total ?? 0;
 
       // Remaining dues
       const { months: dueMonths, total: dueTotal } = remainingDuesForPerson(
@@ -323,6 +331,16 @@ function InstitutionalReportsPage() {
       };
     });
   }, [scopedPeople, fyReceipts, allReceipts, allPlans, selectedYear, currentBS, paidIndex]);
+
+  const { dueCustomerCount, clearCustomerCount } = useMemo(() => {
+    let due = 0;
+    let clear = 0;
+    for (const c of customerServiceRegister) {
+      if (c.hasDues) due += 1;
+      else clear += 1;
+    }
+    return { dueCustomerCount: due, clearCustomerCount: clear };
+  }, [customerServiceRegister]);
 
   // Filtered customer register by clear/due status
   const filteredCustomerRegister = useMemo(() => {
@@ -1095,7 +1113,7 @@ function InstitutionalReportsPage() {
                           : "text-muted-foreground hover:text-foreground"
                       }`}
                     >
-                      बक्यौता बाँकी ({np(customerServiceRegister.filter((c) => c.hasDues).length)})
+                      बक्यौता बाँकी ({np(dueCustomerCount)})
                     </button>
                     <button
                       type="button"
@@ -1106,7 +1124,7 @@ function InstitutionalReportsPage() {
                           : "text-muted-foreground hover:text-foreground"
                       }`}
                     >
-                      चुक्ता ({np(customerServiceRegister.filter((c) => !c.hasDues).length)})
+                      चुक्ता ({np(clearCustomerCount)})
                     </button>
                   </div>
                 </div>

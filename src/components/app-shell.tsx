@@ -214,6 +214,7 @@ const menuGroups = [
     title: "मास्टर सेटअप (MASTER SETUP)",
     items: [
       { to: "/masters", label: "People Master", nplabel: "ग्राहक तथा व्यक्ति दर्ता", icon: Users },
+      { to: "/toles", label: "Tole Master", nplabel: "टोल मास्टर", icon: MapPin },
       { to: "/members", label: "Members & Staff", nplabel: "सदस्य तथा कर्मचारी", icon: UserCheck },
       { to: "/attendance", label: "Attendance (QR)", nplabel: "हाजिरी (QR Attendance)", icon: QrCode },
       { to: "/plans", label: "Plan Master", nplabel: "योजना तथा दर रेट", icon: Layers },

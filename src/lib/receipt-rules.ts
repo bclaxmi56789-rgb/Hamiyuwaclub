@@ -135,6 +135,7 @@ export function matchPlan(
 }
 
 export function getCustomerTotalRate(p: Person, allPlans?: PlanItem[]): number {
+  if (p.home_available === false) return 0;
   if (p.plans && p.plans.length > 0) {
     const sum = p.plans.reduce(
       (acc, sp) => acc + (Number(sp.chargeable_amount) || 0) * (Number(sp.quantity) || 1),
@@ -162,6 +163,24 @@ export function getCustomerTotalRate(p: Person, allPlans?: PlanItem[]): number {
 
 /** A manually entered past-due entry for pre-system opening balance. */
 export type OpeningDue = { fy: number; month: number; amount: number };
+
+export type ToleMasterItem = {
+  id: string;
+  owner_id?: string;
+  district: string;
+  municipality: string;
+  ward: string;
+  tole: string;
+  chairperson?: string;
+  phone?: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  landmark?: string;
+  remarks?: string;
+  is_active?: boolean;
+  created_at?: string;
+  updated_at?: string;
+};
 
 export type Person = {
   card: string;
@@ -469,18 +488,28 @@ const NepaliDateCtor: typeof NepaliDate =
     ? NepaliDate
     : ((NepaliDate as unknown as { default: typeof NepaliDate }).default as typeof NepaliDate);
 
+const ktmPartsFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: "Asia/Kathmandu",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+let cachedKtmDayKey = "";
+let cachedTodayBSValue = "";
+
 export function todayBS() {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "Asia/Kathmandu",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
-  const part = (name: string) => Number(parts.find((p) => p.type === name)?.value);
-  return NepaliDateCtor.fromAD(new Date(part("year"), part("month") - 1, part("day"))).format(
-    "YYYY/MM/DD",
-    "en",
-  );
+  const parts = ktmPartsFormatter.formatToParts(new Date());
+  const y = Number(parts.find((p) => p.type === "year")?.value);
+  const m = Number(parts.find((p) => p.type === "month")?.value);
+  const d = Number(parts.find((p) => p.type === "day")?.value);
+  const dayKey = `${y}-${m}-${d}`;
+  if (dayKey === cachedKtmDayKey && cachedTodayBSValue) {
+    return cachedTodayBSValue;
+  }
+  const bs = NepaliDateCtor.fromAD(new Date(y, m - 1, d)).format("YYYY/MM/DD", "en");
+  cachedKtmDayKey = dayKey;
+  cachedTodayBSValue = bs;
+  return bs;
 }
 export function matchingPeople(
   people: Person[],

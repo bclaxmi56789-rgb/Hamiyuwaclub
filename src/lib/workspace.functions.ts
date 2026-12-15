@@ -10,6 +10,7 @@ import {
   type Receipt,
   type PlanItem,
   type TripLogEntry,
+  type ToleMasterItem,
   type Member,
   type BODMember,
   type Employee,
@@ -42,36 +43,69 @@ export const getWorkspaceData = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     const fetchPeople = async (): Promise<Person[]> => {
-      const people: Person[] = [];
-      for (let offset = 0; ; offset += 1000) {
-        const result = await context.supabase
-          .from("customer_master")
-          .select("*")
-          .eq("owner_id", context.userId)
-          .order("id")
-          .range(offset, offset + 999);
-        if (result.error) throw new Error("Customer records could not be loaded.");
-        people.push(...result.data);
-        if (result.data.length < 1000) break;
+      const first = await context.supabase
+        .from("customer_master")
+        .select("*", { count: "exact" })
+        .eq("owner_id", context.userId)
+        .order("id")
+        .range(0, 999);
+      if (first.error) throw new Error("Customer records could not be loaded.");
+      const people: Person[] = [...first.data];
+      const total = first.count ?? people.length;
+      if (first.data.length === 1000 && total > 1000) {
+        const offsets: number[] = [];
+        for (let offset = 1000; offset < total; offset += 1000) offsets.push(offset);
+        const rest = await Promise.all(
+          offsets.map((offset) =>
+            context.supabase
+              .from("customer_master")
+              .select("*")
+              .eq("owner_id", context.userId)
+              .order("id")
+              .range(offset, offset + 999),
+          ),
+        );
+        for (const r of rest) {
+          if (r.error) throw new Error("Customer records could not be loaded.");
+          people.push(...r.data);
+        }
       }
       return people;
     };
 
     const fetchReceipts = async (): Promise<Receipt[]> => {
-      const receipts: Receipt[] = [];
-      for (let offset = 0; ; offset += 1000) {
-        const result = await context.supabase
-          .from("ward_receipts")
-          .select("id,payload")
-          .eq("owner_id", context.userId)
-          .order("created_at", { ascending: false })
-          .order("id")
-          .range(offset, offset + 999);
-        if (result.error) throw new Error("Receipt records could not be loaded.");
-        receipts.push(
-          ...result.data.map((r) => ({ ...(r.payload as unknown as Receipt), id: r.id })),
+      const first = await context.supabase
+        .from("ward_receipts")
+        .select("id,payload", { count: "exact" })
+        .eq("owner_id", context.userId)
+        .order("created_at", { ascending: false })
+        .order("id")
+        .range(0, 999);
+      if (first.error) throw new Error("Receipt records could not be loaded.");
+      const mapRow = (r: { id: string; payload: unknown }) => ({
+        ...(r.payload as unknown as Receipt),
+        id: r.id,
+      });
+      const receipts: Receipt[] = first.data.map(mapRow);
+      const total = first.count ?? receipts.length;
+      if (first.data.length === 1000 && total > 1000) {
+        const offsets: number[] = [];
+        for (let offset = 1000; offset < total; offset += 1000) offsets.push(offset);
+        const rest = await Promise.all(
+          offsets.map((offset) =>
+            context.supabase
+              .from("ward_receipts")
+              .select("id,payload")
+              .eq("owner_id", context.userId)
+              .order("created_at", { ascending: false })
+              .order("id")
+              .range(offset, offset + 999),
+          ),
         );
-        if (result.data.length < 1000) break;
+        for (const r of rest) {
+          if (r.error) throw new Error("Receipt records could not be loaded.");
+          receipts.push(...r.data.map(mapRow));
+        }
       }
       return receipts;
     };
@@ -108,30 +142,67 @@ export const getWorkspaceData = createServerFn({ method: "GET" })
     const fetchTrips = async (): Promise<TripLogEntry[]> => {
       const trips: TripLogEntry[] = [];
       try {
-        for (let offset = 0; ; offset += 1000) {
-          const tripRes = await context.supabase
-            .from("trip_log")
-            .select("*")
-            .eq("owner_id", context.userId)
-            .order("logged_at", { ascending: false })
-            .range(offset, offset + 999);
-          if (tripRes.error) break;
-          trips.push(...(tripRes.data as unknown as TripLogEntry[]));
-          if (tripRes.data.length < 1000) break;
+        const first = await context.supabase
+          .from("trip_log")
+          .select("*", { count: "exact" })
+          .eq("owner_id", context.userId)
+          .order("logged_at", { ascending: false })
+          .range(0, 999);
+        if (first.error) return trips;
+        trips.push(...(first.data as unknown as TripLogEntry[]));
+        const total = first.count ?? trips.length;
+        if (first.data.length === 1000 && total > 1000) {
+          const offsets: number[] = [];
+          for (let offset = 1000; offset < total; offset += 1000) offsets.push(offset);
+          const rest = await Promise.all(
+            offsets.map((offset) =>
+              context.supabase
+                .from("trip_log")
+                .select("*")
+                .eq("owner_id", context.userId)
+                .order("logged_at", { ascending: false })
+                .range(offset, offset + 999),
+            ),
+          );
+          for (const tripRes of rest) {
+            if (tripRes.error) break;
+            trips.push(...(tripRes.data as unknown as TripLogEntry[]));
+          }
         }
       } catch {}
       return trips;
     };
 
-    // Parallel fetch: run customer_master, ward_receipts, plan_master, and trip_log concurrently
-    const [people, receipts, plans, trips] = await Promise.all([
+    const fetchToles = async (): Promise<ToleMasterItem[]> => {
+      try {
+        const res = await context.supabase
+          .from("tole_master")
+          .select("*")
+          .eq("owner_id", context.userId)
+          .order("ward", { ascending: true })
+          .order("tole", { ascending: true })
+          .limit(5000);
+        if (res.error) return [];
+        const rows = (res.data ?? []) as unknown as ToleMasterItem[];
+        const synced = await runCleanUniqueWard10Sync(context.supabase, context.userId, rows, {
+          onlyIfNeeded: true,
+        });
+        return synced.rows;
+      } catch {
+        return [];
+      }
+    };
+
+    // Parallel fetch: run customer_master, ward_receipts, plan_master, trip_log, and tole_master concurrently
+    const [people, receipts, plans, trips, toles] = await Promise.all([
       fetchPeople(),
       fetchReceipts(),
       fetchPlans(),
       fetchTrips(),
+      fetchToles(),
     ]);
 
-    return { people, receipts, plans, trips, checkedAt: new Date().toISOString() };
+    return { people, receipts, plans, trips, toles, checkedAt: new Date().toISOString() };
   });
 
 export const saveCustomer = createServerFn({ method: "POST" })
@@ -143,7 +214,7 @@ export const saveCustomer = createServerFn({ method: "POST" })
       ward: z.string().regex(/^[1-9]\d?$/),
       card: z.string().trim().max(20).optional().default(""),
       name: z.string().trim().max(100).optional().default(""),
-      tole: z.string().trim().max(80).optional().default(""),
+      tole: z.string().trim().max(120).optional().default(""),
       home_available: z.boolean().optional().default(true),
       phone: z.string().trim().optional().default(""),
       email: z.string().trim().max(100).optional().default(""),
@@ -208,17 +279,87 @@ export const saveCustomer = createServerFn({ method: "POST" })
     if (isHomeAvailable && !resolvedTole) {
       throw new Error("टोल (Tole) अनिवार्य छ।");
     }
+    const {
+      SURKHET_DISTRICT,
+    } = await import("./locations");
+    const {
+      normalizeDistrictName,
+      normalizeMunicipalityName,
+    } = await import("./geo");
+    const cleanDistrict = normalizeDistrictName(data.district) || data.district.trim() || SURKHET_DISTRICT;
+    const cleanMuni =
+      normalizeMunicipalityName(data.municipality) || data.municipality.trim() || "वीरेन्द्रनगर नगरपालिका";
+    const cleanWard = data.ward.trim();
+
+    if (isHomeAvailable && resolvedTole) {
+      // Check Tole Master entries for this normalized municipality + ward.
+      // Populated wards (e.g., Ward 10) require selecting from the official ward list;
+      // unpopulated wards automatically register new toles into tole_master.
+      const tmCheck = await context.supabase
+        .from("tole_master")
+        .select("id, municipality, ward, tole")
+        .eq("owner_id", context.userId)
+        .eq("is_active", true)
+        .limit(5000);
+      if (!tmCheck.error) {
+        const tmRows = (tmCheck.data ?? []) as Array<{
+          municipality?: string;
+          ward?: string;
+          tole?: string;
+        }>;
+        const wardRows = tmRows.filter(
+          (t) =>
+            (t.ward || "").trim() === cleanWard &&
+            (!cleanMuni ||
+              !t.municipality ||
+              normalizeMunicipalityName(t.municipality) === cleanMuni),
+        );
+        if (wardRows.length > 0) {
+          const matched = wardRows.some((t) => (t.tole || "").trim() === resolvedTole);
+          if (!matched) {
+            throw new Error(
+              `वडा ${cleanWard} को सूचीमा टोल "${resolvedTole}" फेला परेन। कृपया सूचीबाट टोल छान्नुहोस्।`,
+            );
+          }
+        } else {
+          // Unpopulated ward: automatically register this tole into tole_master cleanly
+          await context.supabase
+            .from("tole_master")
+            .upsert(
+              {
+                owner_id: context.userId,
+                district: cleanDistrict,
+                municipality: cleanMuni,
+                ward: cleanWard,
+                tole: resolvedTole,
+                is_active: true,
+                updated_at: new Date().toISOString(),
+              },
+              { onConflict: "owner_id,district,municipality,ward,tole" },
+            );
+        }
+      }
+    }
     if (data.phone && !/^9\d{9}$/.test(data.phone)) {
       throw new Error("Contact number must be 10 digits starting with 9.");
     }
     if (data.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email)) {
       throw new Error("इमेल ढाँचा मिलेन (Invalid email format).");
     }
+    const effectivePlan = isHomeAvailable ? data.plan : "";
+    const effectivePlanId = isHomeAvailable ? data.plan_id : "";
+    const effectivePlans = isHomeAvailable ? data.plans : [];
     const normalizedPayload = {
       ...data,
+      district: cleanDistrict,
+      municipality: cleanMuni,
+      ward: cleanWard,
       name: resolvedName,
       tole: resolvedTole,
       home_available: isHomeAvailable,
+      plan: effectivePlan,
+      plan_id: effectivePlanId,
+      plans: effectivePlans,
     };
     const rpcRes = await context.supabase.rpc("save_customer_master", { p: normalizedPayload });
     if (!rpcRes.error) {
@@ -258,7 +399,7 @@ export const saveCustomer = createServerFn({ method: "POST" })
     }
     const upsertPayload: Record<string, unknown> = {
       owner_id: context.userId,
-      ward: data.ward,
+      ward: cleanWard,
       card,
       name: resolvedName,
       tole: resolvedTole,
@@ -266,14 +407,20 @@ export const saveCustomer = createServerFn({ method: "POST" })
       home_available: isHomeAvailable,
     };
     // Include new fields only when provided (safe if migration 0004/0005/0006 applied)
-    if (data.district) upsertPayload.district = data.district;
-    if (data.municipality) upsertPayload.municipality = data.municipality;
+    if (cleanDistrict) upsertPayload.district = cleanDistrict;
+    if (cleanMuni) upsertPayload.municipality = cleanMuni;
     if (data.email) upsertPayload.email = data.email;
     if (data.pan) upsertPayload.pan = data.pan;
     if (data.full_address) upsertPayload.full_address = data.full_address;
-    if (data.plan) upsertPayload.plan = data.plan;
-    if (data.plan_id) upsertPayload.plan_id = data.plan_id;
-    if (data.plans) upsertPayload.plans = data.plans;
+    if (!isHomeAvailable) {
+      upsertPayload.plan = "";
+      upsertPayload.plan_id = "";
+      upsertPayload.plans = [];
+    } else {
+      if (effectivePlan) upsertPayload.plan = effectivePlan;
+      if (effectivePlanId) upsertPayload.plan_id = effectivePlanId;
+      if (effectivePlans) upsertPayload.plans = effectivePlans;
+    }
     if (data.joining_date) upsertPayload.joining_date = data.joining_date;
     if (data.latitude != null) upsertPayload.latitude = data.latitude;
     if (data.longitude != null) upsertPayload.longitude = data.longitude;
@@ -347,32 +494,867 @@ export const bulkRenameTole = createServerFn({ method: "POST" })
       throw new Error("कम्तीमा एउटा टोल छान्नुहोस् (Select at least one source tole).");
     }
 
-    const { data: updatedCustomers, error: custErr } = await context.supabase
-      .from("customer_master")
-      .update({ tole: cleanTarget })
-      .eq("owner_id", context.userId)
-      .in("tole", sources)
-      .select("id");
+    let customersUpdatedCount = 0;
+    let receiptsUpdatedCount = 0;
+    const sb = context.supabase as any;
 
-    if (custErr) {
-      throw new Error(custErr.message || "Could not update customer toles.");
+    const rpcRename = await sb.rpc("rename_tole_everywhere", {
+      from_toles: sources,
+      to_tole: cleanTarget,
+      filter_ward: null,
+    });
+
+    if (!rpcRename.error && rpcRename.data && typeof rpcRename.data === "object") {
+      const payload = rpcRename.data as Record<string, unknown>;
+      customersUpdatedCount = Number(payload["customersUpdated"]) || 0;
+      receiptsUpdatedCount = Number(payload["receiptsUpdated"]) || 0;
+    } else {
+      const { data: updatedCustomers, error: custErr } = await sb
+        .from("customer_master")
+        .update({ tole: cleanTarget })
+        .eq("owner_id", context.userId)
+        .in("tole", sources)
+        .select("id");
+
+      if (custErr) {
+        throw new Error(custErr.message || "Could not update customer toles.");
+      }
+      customersUpdatedCount = updatedCustomers?.length ?? 0;
+
+      // Also update matching receipts' JSON payload when permitted
+      try {
+        const rcptRows = await sb
+          .from("ward_receipts")
+          .select("id, payload")
+          .eq("owner_id", context.userId)
+          .limit(5000);
+        if (!rcptRows.error && rcptRows.data) {
+          const sourceSet = new Set(sources);
+          for (const r of rcptRows.data as Array<{ id: string; payload: Record<string, unknown> }>) {
+            const rawTole = r.payload?.["tole"];
+            const curTole = typeof rawTole === "string" ? rawTole.trim() : "";
+            if (!sourceSet.has(curTole) || curTole === cleanTarget) continue;
+            const updR = await sb
+              .from("ward_receipts")
+              .update({ payload: { ...r.payload, tole: cleanTarget } })
+              .eq("owner_id", context.userId)
+              .eq("id", r.id);
+            if (!updR.error) receiptsUpdatedCount += 1;
+          }
+        }
+      } catch {
+        // ward_receipts is immutable without SECURITY DEFINER RPC
+      }
     }
 
-    const { data: updatedReceipts, error: rcptErr } = await context.supabase
-      .from("ward_receipts")
-      .update({ tole: cleanTarget })
-      .eq("owner_id", context.userId)
-      .in("tole", sources)
-      .select("id");
-
-    if (rcptErr) {
-      throw new Error(rcptErr.message || "Could not update receipt toles.");
+    // Keep tole_master synced when renaming/merging
+    try {
+      const sourceRows = await context.supabase
+        .from("tole_master")
+        .select("id, district, municipality, ward, tole")
+        .eq("owner_id", context.userId)
+        .in("tole", sources);
+      if (!sourceRows.error && sourceRows.data?.length) {
+        const first = sourceRows.data[0] as {
+          district?: string;
+          municipality?: string;
+          ward?: string;
+        };
+        await context.supabase.from("tole_master").upsert(
+          {
+            owner_id: context.userId,
+            district: first.district || "सुर्खेत",
+            municipality: first.municipality || "वीरेन्द्रनगर नगरपालिका",
+            ward: first.ward || "1",
+            tole: cleanTarget,
+            is_active: true,
+            updated_at: new Date().toISOString(),
+          },
+          { onConflict: "owner_id,district,municipality,ward,tole", ignoreDuplicates: true },
+        );
+        const oldIds = sourceRows.data
+          .filter((r: { tole?: string }) => (r.tole || "").trim() !== cleanTarget)
+          .map((r: { id: string }) => r.id);
+        if (oldIds.length > 0) {
+          await context.supabase
+            .from("tole_master")
+            .delete()
+            .eq("owner_id", context.userId)
+            .in("id", oldIds);
+        }
+      }
+    } catch {
+      // ignore if tole_master migration not yet applied
     }
 
     return {
-      customersUpdated: updatedCustomers?.length ?? 0,
-      receiptsUpdated: updatedReceipts?.length ?? 0,
+      customersUpdated: customersUpdatedCount,
+      receiptsUpdated: receiptsUpdatedCount,
     };
+  });
+
+export const getToleMaster = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const res = await context.supabase
+      .from("tole_master")
+      .select("*")
+      .eq("owner_id", context.userId)
+      .order("ward", { ascending: true })
+      .order("tole", { ascending: true })
+      .limit(5000);
+    if (res.error) {
+      if (isMissingTable(res.error)) return [] as ToleMasterItem[];
+      throw new Error(res.error.message || "Could not load Tole Master.");
+    }
+    const rows = (res.data ?? []) as unknown as ToleMasterItem[];
+    try {
+      const synced = await runCleanUniqueWard10Sync(context.supabase, context.userId, rows, {
+        onlyIfNeeded: true,
+      });
+      return synced.rows;
+    } catch {
+      return rows;
+    }
+  });
+
+export const saveToleMaster = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    z.object({
+      id: z.string().trim().optional(),
+      district: z.string().trim().min(1, "जिल्ला अनिवार्य छ").max(80),
+      municipality: z.string().trim().min(1, "नगरपालिका/गाउँपालिका अनिवार्य छ").max(80),
+      ward: z.string().regex(/^[1-9]\d?$/, "वडा नं. मान्य छैन"),
+      tole: z.string().trim().min(1, "टोलको नाम अनिवार्य छ").max(120),
+      chairperson: z.string().trim().max(160).optional().default(""),
+      phone: z.string().trim().max(80).optional().default(""),
+      latitude: z.number().nullable().optional(),
+      longitude: z.number().nullable().optional(),
+      landmark: z.string().trim().max(160).optional().default(""),
+      remarks: z.string().trim().max(250).optional().default(""),
+      is_active: z.boolean().optional().default(true),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    const { normalizeDistrictName, normalizeMunicipalityName } = await import("./geo");
+    const cleanDistrict = normalizeDistrictName(data.district) || data.district.trim();
+    const cleanMunicipality =
+      normalizeMunicipalityName(data.municipality) || data.municipality.trim();
+    const cleanWard = data.ward.trim();
+    const cleanTole = data.tole.trim();
+    const nowIso = new Date().toISOString();
+    const extraFields = {
+      chairperson: data.chairperson || "",
+      phone: data.phone || "",
+      latitude: data.latitude ?? null,
+      longitude: data.longitude ?? null,
+      landmark: data.landmark || "",
+      remarks: data.remarks || "",
+    };
+
+    if (data.id) {
+      const existingRes = await context.supabase
+        .from("tole_master")
+        .select("*")
+        .eq("owner_id", context.userId)
+        .eq("id", data.id)
+        .maybeSingle();
+      if (existingRes.error) {
+        throw new Error(existingRes.error.message || "Tole record not found.");
+      }
+      const prev = existingRes.data as ToleMasterItem | null;
+
+      const updRes = await context.supabase
+        .from("tole_master")
+        .update({
+          district: cleanDistrict,
+          municipality: cleanMunicipality,
+          ward: cleanWard,
+          tole: cleanTole,
+          ...extraFields,
+          is_active: data.is_active,
+          updated_at: nowIso,
+        })
+        .eq("owner_id", context.userId)
+        .eq("id", data.id)
+        .select("*")
+        .single();
+      if (updRes.error) {
+        throw new Error(updRes.error.message || "Could not update tole.");
+      }
+
+      // Cascade name/ward/district/municipality changes to customer_master and ward_receipts
+      if (prev && prev.tole && prev.tole !== cleanTole) {
+        const rpcRename = await context.supabase.rpc("rename_tole_everywhere", {
+          from_toles: [prev.tole],
+          to_tole: cleanTole,
+          filter_ward: prev.ward,
+        });
+        if (rpcRename.error) {
+          await context.supabase
+            .from("customer_master")
+            .update({
+              district: cleanDistrict,
+              municipality: cleanMunicipality,
+              ward: cleanWard,
+              tole: cleanTole,
+            })
+            .eq("owner_id", context.userId)
+            .eq("ward", prev.ward)
+            .eq("tole", prev.tole);
+        }
+      }
+      return updRes.data as unknown as ToleMasterItem;
+    }
+
+    const insRes = await context.supabase
+      .from("tole_master")
+      .upsert(
+        {
+          owner_id: context.userId,
+          district: cleanDistrict,
+          municipality: cleanMunicipality,
+          ward: cleanWard,
+          tole: cleanTole,
+          ...extraFields,
+          is_active: data.is_active,
+          updated_at: nowIso,
+        },
+        { onConflict: "owner_id,district,municipality,ward,tole" },
+      )
+      .select("*")
+      .single();
+    if (insRes.error) {
+      throw new Error(insRes.error.message || "Could not save tole.");
+    }
+    return insRes.data as unknown as ToleMasterItem;
+  });
+
+export const bulkUploadToles = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(
+    z.object({
+      district: z.string().trim().min(1, "जिल्ला अनिवार्य छ").max(80),
+      municipality: z.string().trim().min(1, "नगरपालिका/गाउँपालिका अनिवार्य छ").max(80),
+      ward: z.string().regex(/^[1-9]\d?$/, "वडा नं. मान्य छैन"),
+      toles: z.array(z.string().trim().min(1).max(120)).min(1, "कम्तिमा एउटा टोल दिनुहोस्"),
+    }),
+  )
+  .handler(async ({ data, context }) => {
+    const { normalizeDistrictName, normalizeMunicipalityName } = await import("./geo");
+    const cleanDistrict = normalizeDistrictName(data.district) || data.district.trim();
+    const cleanMunicipality =
+      normalizeMunicipalityName(data.municipality) || data.municipality.trim();
+    const cleanWard = data.ward.trim();
+    const uniqueToles = Array.from(
+      new Set(
+        data.toles
+          .map((t) => t.trim())
+          .filter((t) => t.length > 0 && t !== "अज्ञात"),
+      ),
+    );
+    if (uniqueToles.length === 0) {
+      throw new Error("कुनै मान्य टोल फेला परेन।");
+    }
+
+    const nowIso = new Date().toISOString();
+    const rows = uniqueToles.map((tole) => ({
+      owner_id: context.userId,
+      district: cleanDistrict,
+      municipality: cleanMunicipality,
+      ward: cleanWard,
+      tole,
+      is_active: true,
+      updated_at: nowIso,
+    }));
+
+    const res = await context.supabase
+      .from("tole_master")
+      .upsert(rows, {
+        onConflict: "owner_id,district,municipality,ward,tole",
+        ignoreDuplicates: true,
+      })
+      .select("*");
+
+    if (res.error) {
+      throw new Error(res.error.message || "टोल अपलोड गर्न सकिएन।");
+    }
+
+    return {
+      submittedCount: uniqueToles.length,
+      insertedCount: res.data?.length ?? 0,
+      rows: (res.data ?? []) as unknown as ToleMasterItem[],
+    };
+  });
+
+async function runCleanUniqueWard10Sync(
+  supabase: any,
+  userId: string,
+  initialRows?: ToleMasterItem[],
+  opts?: { onlyIfNeeded?: boolean },
+): Promise<{ removedDuplicates: number; updatedCount: number; rows: ToleMasterItem[] }> {
+  const {
+    SURKHET_DISTRICT,
+    BIRENDRANAGAR_WARD_10_TOLES,
+    LEGACY_PLACEHOLDER_SEED_TOLES,
+    resolveWard10ToleMapping,
+  } = await import("./locations");
+  const {
+    normalizeDistrictName,
+    normalizeMunicipalityName,
+    normalizeToleMatchKey,
+  } = await import("./geo");
+
+  const nowIso = new Date().toISOString();
+  const targetMuni = "वीरेन्द्रनगर नगरपालिका";
+  const targetWard = "10";
+
+  let existingRows = initialRows;
+  if (!existingRows) {
+    const existingRes = await supabase
+      .from("tole_master")
+      .select("*")
+      .eq("owner_id", userId)
+      .order("ward", { ascending: true })
+      .order("tole", { ascending: true })
+      .limit(5000);
+    if (existingRes.error) {
+      throw new Error(existingRes.error.message || "Could not load Tole Master.");
+    }
+    existingRows = (existingRes.data ?? []) as unknown as ToleMasterItem[];
+  }
+
+  const canonicalWard10Names = new Set(BIRENDRANAGAR_WARD_10_TOLES.map((t) => t.tole.trim()));
+  const canonicalWard10Keys = new Set(
+    BIRENDRANAGAR_WARD_10_TOLES.map((t) => normalizeToleMatchKey(t.tole)).filter(Boolean),
+  );
+  const legacyPlaceholderSet = new Set(LEGACY_PLACEHOLDER_SEED_TOLES.map((s) => s.trim()));
+
+  const isUnenriched = (row: ToleMasterItem) =>
+    !(row.chairperson || "").trim() &&
+    !(row.phone || "").trim() &&
+    row.latitude == null &&
+    row.longitude == null &&
+    !(row.landmark || "").trim() &&
+    !(row.remarks || "").trim();
+
+  const isCanonicalWard10 = (row: ToleMasterItem) =>
+    (row.district || "").trim() === SURKHET_DISTRICT &&
+    (row.municipality || "").trim() === targetMuni &&
+    (row.ward || "").trim() === targetWard &&
+    canonicalWard10Names.has((row.tole || "").trim());
+
+  const idsToDelete: string[] = [];
+  const seenNormalized = new Map<string, ToleMasterItem>();
+
+  const scoreRow = (r: ToleMasterItem) =>
+    (isCanonicalWard10(r) ? 1000 : 0) +
+    ((r.chairperson || "").trim() ? 20 : 0) +
+    ((r.phone || "").trim() ? 20 : 0) +
+    (r.latitude != null ? 15 : 0) +
+    ((r.landmark || "").trim() ? 10 : 0) +
+    ((r.remarks || "").trim() ? 5 : 0) +
+    ((r.municipality || "").trim() === targetMuni ? 5 : 0);
+
+  const sortedRows = [...existingRows].sort((a, b) => scoreRow(b) - scoreRow(a));
+
+  for (const row of sortedRows) {
+    if (isCanonicalWard10(row)) {
+      const key = `${SURKHET_DISTRICT}|${targetMuni}|${targetWard}|${normalizeToleMatchKey(row.tole)}`;
+      seenNormalized.set(key, row);
+      continue;
+    }
+
+    const rawTole = (row.tole || "").trim();
+    const normKey = normalizeToleMatchKey(rawTole);
+    const normDist = normalizeDistrictName(row.district) || SURKHET_DISTRICT;
+    const normMuni = normalizeMunicipalityName(row.municipality);
+    const unenriched = isUnenriched(row);
+
+    if (
+      (rawTole === "पशपतिनगर टोल बिकास संस्था" ||
+        rawTole === "पशपतिनगर टोल बिकास सस्था" ||
+        (resolveWard10ToleMapping(rawTole)?.needsToleRename &&
+          normDist === SURKHET_DISTRICT &&
+          normMuni === targetMuni &&
+          (row.ward || "").trim() === targetWard)) ||
+      (unenriched &&
+        (legacyPlaceholderSet.has(rawTole) ||
+          (normKey && canonicalWard10Keys.has(normKey)) ||
+          (row.municipality || "").trim() !== normMuni))
+    ) {
+      idsToDelete.push(row.id);
+      continue;
+    }
+
+    const dedupKey = `${normDist}|${normMuni}|${(row.ward || "").trim()}|${normKey || rawTole}`;
+    if (seenNormalized.has(dedupKey)) {
+      idsToDelete.push(row.id);
+      continue;
+    }
+    seenNormalized.set(dedupKey, row);
+  }
+
+  const existingByTole = new Map<string, ToleMasterItem>();
+  for (const row of existingRows) {
+    if (isCanonicalWard10(row)) {
+      existingByTole.set(row.tole.trim(), row);
+    }
+  }
+
+  const needsUpsert = BIRENDRANAGAR_WARD_10_TOLES.some((item) => {
+    const prev = existingByTole.get(item.tole.trim());
+    if (!prev) return true;
+    if (item.latitude != null && prev.latitude == null) return true;
+    if (item.longitude != null && prev.longitude == null) return true;
+    if (item.chairperson && !(prev.chairperson || "").trim()) return true;
+    if (item.phone && !(prev.phone || "").trim()) return true;
+    if (item.remarks && !(prev.remarks || "").trim()) return true;
+    return false;
+  });
+
+  if (opts?.onlyIfNeeded && idsToDelete.length === 0 && !needsUpsert) {
+    return { removedDuplicates: 0, updatedCount: 0, rows: existingRows };
+  }
+
+  if (idsToDelete.length > 0) {
+    for (let i = 0; i < idsToDelete.length; i += 200) {
+      const chunk = idsToDelete.slice(i, i + 200);
+      const delRes = await supabase
+        .from("tole_master")
+        .delete()
+        .eq("owner_id", userId)
+        .in("id", chunk);
+      if (delRes.error) {
+        throw new Error(delRes.error.message || "Could not clean duplicate toles.");
+      }
+    }
+  }
+
+  let updatedCount = 0;
+  if (needsUpsert || !opts?.onlyIfNeeded) {
+    const upsertRows = BIRENDRANAGAR_WARD_10_TOLES.map((item) => {
+      const prev = existingByTole.get(item.tole.trim());
+      return {
+        owner_id: userId,
+        district: SURKHET_DISTRICT,
+        municipality: targetMuni,
+        ward: targetWard,
+        tole: item.tole.trim(),
+        chairperson: (prev?.chairperson || "").trim() || item.chairperson,
+        phone: (prev?.phone || "").trim() || item.phone,
+        latitude: prev?.latitude ?? item.latitude,
+        longitude: prev?.longitude ?? item.longitude,
+        landmark: (prev?.landmark || "").trim(),
+        remarks: (prev?.remarks || "").trim() || item.remarks,
+        is_active: true,
+        updated_at: nowIso,
+      };
+    });
+
+    const res = await supabase
+      .from("tole_master")
+      .upsert(upsertRows, {
+        onConflict: "owner_id,district,municipality,ward,tole",
+      })
+      .select("id");
+    if (res.error) {
+      // Graceful fallback if optional extra columns weren't migrated yet
+      if (res.error.message?.includes("column") || res.error.message?.includes("schema cache")) {
+        const baseRows = upsertRows.map(({ chairperson: _c, phone: _p, latitude: _la, longitude: _lo, landmark: _lm, remarks: _r, ...rest }) => rest);
+        const retry = await supabase
+          .from("tole_master")
+          .upsert(baseRows, { onConflict: "owner_id,district,municipality,ward,tole" })
+          .select("id");
+        if (!retry.error) updatedCount = retry.data?.length ?? baseRows.length;
+      } else {
+        throw new Error(res.error.message || "Could not update unique Ward 10 toles.");
+      }
+    } else {
+      updatedCount = res.data?.length ?? upsertRows.length;
+    }
+  }
+
+  const finalRes = await supabase
+    .from("tole_master")
+    .select("*")
+    .eq("owner_id", userId)
+    .order("ward", { ascending: true })
+    .order("tole", { ascending: true })
+    .limit(5000);
+  const finalRows = finalRes.error
+    ? existingRows
+    : ((finalRes.data ?? []) as unknown as ToleMasterItem[]);
+
+  return {
+    removedDuplicates: idsToDelete.length,
+    updatedCount,
+    rows: finalRows,
+  };
+}
+
+export const syncUniqueWard10Toles = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }) => {
+    const res = await runCleanUniqueWard10Sync(context.supabase, context.userId);
+    return {
+      removedDuplicates: res.removedDuplicates,
+      updatedCount: res.updatedCount,
+    };
+  });
+
+export type LegacyToleConversionResult = {
+  viaRpc: boolean;
+  migrationMissing: boolean;
+  customersUpdated: number;
+  movedToWard10: number;
+  keptCardCollisions: number;
+  keptHasReceipts: number;
+  receiptsUpdated: number;
+  toleMasterCleaned: number;
+  attendanceUpdated: number;
+  totalPendingChanges: number;
+  blockedByRlsCount?: number | undefined;
+  warning?: string | undefined;
+  breakdown: Array<{
+    fromTole: string;
+    toTole: string;
+    customerCount: number;
+    moveToWard10Count?: number | undefined;
+    keptCollisionCount?: number | undefined;
+    keptHasReceiptsCount?: number | undefined;
+    receiptCount?: number | undefined;
+    toleMasterCount?: number | undefined;
+    attendanceCount?: number | undefined;
+  }>;
+};
+
+function parseConversionRpcData(d: Record<string, unknown>): LegacyToleConversionResult {
+  const breakdownRaw = d["breakdown"];
+  return {
+    viaRpc: true,
+    migrationMissing: false,
+    customersUpdated: Number(d["customersUpdated"]) || 0,
+    movedToWard10: Number(d["movedToWard10"]) || 0,
+    keptCardCollisions: Number(d["keptCardCollisions"]) || 0,
+    keptHasReceipts: Number(d["keptHasReceipts"]) || 0,
+    receiptsUpdated: Number(d["receiptsUpdated"]) || 0,
+    toleMasterCleaned: Number(d["toleMasterCleaned"]) || 0,
+    attendanceUpdated: Number(d["attendanceUpdated"]) || 0,
+    totalPendingChanges: Number(d["totalPendingChanges"]) || 0,
+    breakdown: Array.isArray(breakdownRaw)
+      ? (breakdownRaw as LegacyToleConversionResult["breakdown"])
+      : [],
+  };
+}
+
+async function computeFallbackLegacyPlan(supabase: any, userId: string) {
+  const { buildLegacyWard10ConversionPlan } = await import("./geo");
+  const people: Array<{
+    id?: string;
+    ward: string;
+    card: string;
+    tole: string;
+    municipality?: string;
+    district?: string;
+    name?: string;
+    phone?: string;
+  }> = [];
+  for (let offset = 0; ; offset += 1000) {
+    const res = await supabase
+      .from("customer_master")
+      .select("id, ward, card, tole, municipality, district, name, phone")
+      .eq("owner_id", userId)
+      .order("id")
+      .range(offset, offset + 999);
+    if (res.error) throw new Error(res.error.message || "Customer records could not be loaded.");
+    people.push(...(res.data ?? []));
+    if ((res.data?.length ?? 0) < 1000) break;
+  }
+
+  const receipts: Array<{
+    id: string;
+    ward: string;
+    card: string;
+    tole: string;
+    payload: Record<string, unknown>;
+  }> = [];
+  for (let offset = 0; ; offset += 1000) {
+    const res = await supabase
+      .from("ward_receipts")
+      .select("id, ward, card, payload")
+      .eq("owner_id", userId)
+      .order("id")
+      .range(offset, offset + 999);
+    if (res.error) break;
+    for (const r of res.data ?? []) {
+      const p = (r.payload ?? {}) as Record<string, unknown>;
+      const rawTole = p["tole"];
+      receipts.push({
+        id: r.id,
+        ward: r.ward,
+        card: r.card,
+        tole: typeof rawTole === "string" ? rawTole : "",
+        payload: p,
+      });
+    }
+    if ((res.data?.length ?? 0) < 1000) break;
+  }
+
+  const tolesRes = await supabase
+    .from("tole_master")
+    .select("*")
+    .eq("owner_id", userId)
+    .limit(5000);
+  const toles = (tolesRes.error ? [] : tolesRes.data ?? []) as unknown as ToleMasterItem[];
+
+  const attRes = await supabase
+    .from("attendance_logs")
+    .select("id, tole_visited")
+    .eq("owner_id", userId)
+    .neq("tole_visited", "")
+    .limit(5000);
+  const attendanceLogs = (attRes.error ? [] : attRes.data ?? []) as Array<{
+    id: string;
+    tole_visited?: string;
+  }>;
+
+  const plan = buildLegacyWard10ConversionPlan({
+    people,
+    receipts,
+    toles,
+    attendanceLogs,
+  });
+
+  return { plan, receipts };
+}
+
+export const previewLegacyWard10Toles = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }): Promise<LegacyToleConversionResult> => {
+    const sb = context.supabase as any;
+    const rpcRes = await sb.rpc("preview_legacy_tole_conversion");
+    if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === "object") {
+      return parseConversionRpcData(rpcRes.data as Record<string, unknown>);
+    }
+
+    const { plan } = await computeFallbackLegacyPlan(sb, context.userId);
+    return {
+      viaRpc: false,
+      migrationMissing: true,
+      customersUpdated: plan.customerUpdates.length,
+      movedToWard10: plan.movedCardRefs.length,
+      keptCardCollisions: plan.customerUpdates.filter((u) => u.wardAction === "keep_card_collision").length,
+      keptHasReceipts: plan.customerUpdates.filter((u) => u.wardAction === "keep_has_receipts").length,
+      receiptsUpdated: plan.receiptUpdates.length,
+      toleMasterCleaned: plan.toleMasterCleanupIds.length,
+      attendanceUpdated: plan.attendanceUpdates.length,
+      totalPendingChanges: plan.totalPendingChanges,
+      breakdown: plan.summaryRows,
+    };
+  });
+
+export const convertLegacyWard10Toles = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }): Promise<LegacyToleConversionResult> => {
+    const sb = context.supabase as any;
+    const rpcRes = await sb.rpc("convert_legacy_toles_to_ward10");
+    if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === "object") {
+      return parseConversionRpcData(rpcRes.data as Record<string, unknown>);
+    }
+
+    // Fallback when migration 0055 RPC is not yet executed in Supabase SQL Editor
+    const { plan, receipts } = await computeFallbackLegacyPlan(sb, context.userId);
+
+    let customersUpdated = 0;
+    let movedToWard10 = 0;
+    let blockedByRlsCount = 0;
+    const movedRefsApplied: Array<{ fromWard: string; toWard: string; card: string }> = [];
+
+    // Group updates that do not change ward by (toTole, toWard) for fast batch updates
+    const sameWardGroups = new Map<string, { toTole: string; ids: string[] }>();
+    const moveWardItems: typeof plan.customerUpdates = [];
+    for (const u of plan.customerUpdates) {
+      if (!u.id) continue;
+      if (u.wardAction === "move_to_ward10" && u.fromWard !== u.toWard) {
+        moveWardItems.push(u);
+      } else {
+        const key = `${u.toWard}|${u.toTole}`;
+        const g = sameWardGroups.get(key) ?? { toTole: u.toTole, ids: [] };
+        g.ids.push(u.id);
+        sameWardGroups.set(key, g);
+      }
+    }
+
+    for (const group of sameWardGroups.values()) {
+      for (let i = 0; i < group.ids.length; i += 100) {
+        const chunk = group.ids.slice(i, i + 100);
+        const upd = await sb
+          .from("customer_master")
+          .update({
+            tole: group.toTole,
+            municipality: "वीरेन्द्रनगर नगरपालिका",
+            district: "सुर्खेत",
+          })
+          .eq("owner_id", context.userId)
+          .in("id", chunk);
+        if (!upd.error) {
+          customersUpdated += chunk.length;
+        } else {
+          blockedByRlsCount += chunk.length;
+        }
+      }
+    }
+
+    for (let i = 0; i < moveWardItems.length; i += 20) {
+      const chunk = moveWardItems.slice(i, i + 20);
+      await Promise.all(
+        chunk.map(async (u) => {
+          const upd = await sb
+            .from("customer_master")
+            .update({
+              tole: u.toTole,
+              ward: u.toWard,
+              municipality: u.toMunicipality,
+              district: u.toDistrict,
+            })
+            .eq("owner_id", context.userId)
+            .eq("id", u.id!);
+
+          if (!upd.error) {
+            customersUpdated += 1;
+            movedToWard10 += 1;
+            if (u.card) {
+              movedRefsApplied.push({ fromWard: u.fromWard, toWard: u.toWard, card: u.card });
+            }
+          } else {
+            blockedByRlsCount += 1;
+          }
+        }),
+      );
+    }
+
+    for (const ref of movedRefsApplied) {
+      await sb
+        .from("trip_log")
+        .update({ ward: ref.toWard })
+        .eq("owner_id", context.userId)
+        .eq("ward", ref.fromWard)
+        .eq("card", ref.card);
+      await sb
+        .from("customer_master")
+        .update({ ghardhani_ref: `${ref.toWard}:${ref.card}` })
+        .eq("owner_id", context.userId)
+        .eq("ghardhani_ref", `${ref.fromWard}:${ref.card}`);
+    }
+
+    let receiptsUpdated = 0;
+    let blockedReceipts = 0;
+    const receiptMap = new Map(receipts.map((r) => [r.id, r.payload]));
+    for (const r of plan.receiptUpdates) {
+      const prevPayload = receiptMap.get(r.id);
+      if (!prevPayload) continue;
+      const updR = await sb
+        .from("ward_receipts")
+        .update({ payload: { ...prevPayload, tole: r.toTole } })
+        .eq("owner_id", context.userId)
+        .eq("id", r.id);
+      if (!updR.error) {
+        receiptsUpdated += 1;
+      } else {
+        blockedReceipts += 1;
+      }
+    }
+
+    let attendanceUpdated = 0;
+    for (const a of plan.attendanceUpdates) {
+      const updA = await sb
+        .from("attendance_logs")
+        .update({ tole_visited: a.toTole })
+        .eq("owner_id", context.userId)
+        .eq("id", a.id);
+      if (!updA.error) attendanceUpdated += 1;
+    }
+
+    let toleMasterCleaned = 0;
+    if (plan.toleMasterCleanupIds.length > 0) {
+      for (let i = 0; i < plan.toleMasterCleanupIds.length; i += 200) {
+        const chunk = plan.toleMasterCleanupIds.slice(i, i + 200);
+        const delRes = await sb
+          .from("tole_master")
+          .delete()
+          .eq("owner_id", context.userId)
+          .in("id", chunk);
+        if (!delRes.error) toleMasterCleaned += chunk.length;
+      }
+    }
+
+    try {
+      await runCleanUniqueWard10Sync(sb, context.userId);
+    } catch {
+      // ignore if tole_master table missing
+    }
+
+    const totalBlocked = blockedByRlsCount + blockedReceipts;
+    return {
+      viaRpc: false,
+      migrationMissing: true,
+      customersUpdated,
+      movedToWard10,
+      keptCardCollisions: plan.customerUpdates.filter((u) => u.wardAction === "keep_card_collision").length,
+      keptHasReceipts: plan.customerUpdates.filter((u) => u.wardAction === "keep_has_receipts").length,
+      receiptsUpdated,
+      toleMasterCleaned,
+      attendanceUpdated,
+      totalPendingChanges: plan.totalPendingChanges,
+      blockedByRlsCount: totalBlocked,
+      warning:
+        totalBlocked > 0
+          ? `नोट: ${totalBlocked} रेकर्डहरू (जस्तै रसिद/ग्राहक वडा परिवर्तन) RLS सुरक्षा कारणले सीधै अपडेट हुन सकेनन् — कृपया Supabase SQL Editor मा migration 0055_convert_legacy_toles_to_ward10.sql चलाउनुहोस्।`
+          : undefined,
+      breakdown: plan.summaryRows,
+    };
+  });
+
+export const deleteToleMaster = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator(z.object({ id: z.string().trim().min(1) }))
+  .handler(async ({ data, context }) => {
+    const existing = await context.supabase
+      .from("tole_master")
+      .select("ward, tole")
+      .eq("owner_id", context.userId)
+      .eq("id", data.id)
+      .maybeSingle();
+    if (existing.error) {
+      throw new Error(existing.error.message || "Could not find tole.");
+    }
+    const row = existing.data as { ward?: string; tole?: string } | null;
+    if (row?.ward && row?.tole) {
+      const inUse = await context.supabase
+        .from("customer_master")
+        .select("id")
+        .eq("owner_id", context.userId)
+        .eq("ward", row.ward)
+        .eq("tole", row.tole)
+        .limit(1);
+      if (!inUse.error && (inUse.data?.length ?? 0) > 0) {
+        throw new Error(
+          `टोल "${row.tole}" (वडा ${row.ward}) मा ग्राहक दर्ता छन्। हटाउनुअघि People Master मा टोल Merge/Rename गर्नुहोस्।`,
+        );
+      }
+    }
+
+    const res = await context.supabase
+      .from("tole_master")
+      .delete()
+      .eq("owner_id", context.userId)
+      .eq("id", data.id);
+    if (res.error) {
+      throw new Error(res.error.message || "Could not delete tole.");
+    }
+    return { ok: true };
   });
 
 export const savePlan = createServerFn({ method: "POST" })
