@@ -154,31 +154,31 @@ export function MapFilterPanel({
   );
 
   return (
-    <div className="mb-3 space-y-3 rounded-2xl border-2 border-border/60 bg-gradient-to-b from-card via-card/95 to-muted/30 p-4 text-xs shadow-lg animate-in fade-in slide-in-from-top-2 duration-300 motion-reduce:animate-none">
-      {/* Open 6-field Search & Filter Grid */}
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
+    <div className="mb-3 space-y-2.5 rounded-2xl border-2 border-border/60 bg-gradient-to-b from-card via-card/95 to-muted/30 p-3 sm:p-4 text-xs shadow-lg animate-in fade-in slide-in-from-top-2 duration-300 motion-reduce:animate-none">
+      {/* Open 6-field Search & Filter Grid (2-per-row on mobile so map stays visible) */}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6">
         <div className="group relative">
-          <label className="mb-1 flex items-center gap-1.5 text-[11px] font-extrabold tracking-wide text-muted-foreground transition-colors duration-200 group-focus-within:text-primary">
+          <label className="mb-1 flex items-center gap-1 text-[10px] sm:text-[11px] font-extrabold tracking-wide text-muted-foreground transition-colors duration-200 group-focus-within:text-primary">
             जिल्ला (District)
           </label>
           <div className="relative">
-            <Map className="pointer-events-none absolute left-3 top-3.5 size-4 text-muted-foreground transition-colors duration-200 group-focus-within:text-primary" />
+            <Map className="pointer-events-none absolute left-2.5 sm:left-3 top-2.5 sm:top-3 size-3.5 sm:size-4 text-muted-foreground transition-colors duration-200 group-focus-within:text-primary" />
             <input
               type="text"
               list={`${idPrefix}-dist`}
               placeholder="उदा: सुर्खेत"
               value={districtQuery}
               onChange={(e) => setDistrictQuery(e.target.value)}
-              className="h-11 w-full rounded-xl border-2 border-border/70 bg-background/90 pl-9 pr-8 text-[13px] font-semibold text-foreground shadow-sm transition-[border-color,box-shadow,transform] duration-200 ease-out placeholder:font-medium placeholder:text-muted-foreground/80 hover:border-primary/40 focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/15 focus:shadow-md motion-reduce:transition-none"
+              className="h-9 sm:h-10 w-full rounded-xl border-2 border-border/70 bg-background/90 pl-8 sm:pl-9 pr-7 text-xs sm:text-[13px] font-semibold text-foreground shadow-sm transition-[border-color,box-shadow] duration-200 ease-out placeholder:font-medium placeholder:text-muted-foreground/80 hover:border-primary/40 focus:border-primary focus:outline-none focus:ring-2 sm:focus:ring-4 focus:ring-primary/15"
             />
             {districtQuery && (
               <button
                 type="button"
                 onClick={() => setDistrictQuery("")}
-                className="absolute right-2 top-2.5 flex size-6 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground active:scale-90 motion-reduce:active:scale-100"
+                className="absolute right-1.5 top-1.5 sm:top-2 flex size-6 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground"
                 aria-label="Clear district"
               >
-                <X className="size-4" />
+                <X className="size-3.5" />
               </button>
             )}
           </div>
@@ -190,27 +190,27 @@ export function MapFilterPanel({
         </div>
 
         <div className="group relative">
-          <label className="mb-1 flex items-center gap-1.5 text-[11px] font-extrabold tracking-wide text-muted-foreground transition-colors duration-200 group-focus-within:text-primary">
+          <label className="mb-1 flex items-center gap-1 text-[10px] sm:text-[11px] font-extrabold tracking-wide text-muted-foreground transition-colors duration-200 group-focus-within:text-primary">
             नगरपालिका / गा.पा.
           </label>
           <div className="relative">
-            <Building2 className="pointer-events-none absolute left-3 top-3.5 size-4 text-muted-foreground transition-colors duration-200 group-focus-within:text-primary" />
+            <Building2 className="pointer-events-none absolute left-2.5 sm:left-3 top-2.5 sm:top-3 size-3.5 sm:size-4 text-muted-foreground transition-colors duration-200 group-focus-within:text-primary" />
             <input
               type="text"
               list={`${idPrefix}-muni`}
               placeholder="उदा: वीरेन्द्रनगर..."
               value={municipalityQuery}
               onChange={(e) => setMunicipalityQuery(e.target.value)}
-              className="h-11 w-full rounded-xl border-2 border-border/70 bg-background/90 pl-9 pr-8 text-[13px] font-semibold text-foreground shadow-sm transition-[border-color,box-shadow,transform] duration-200 ease-out placeholder:font-medium placeholder:text-muted-foreground/80 hover:border-primary/40 focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/15 focus:shadow-md motion-reduce:transition-none"
+              className="h-9 sm:h-10 w-full rounded-xl border-2 border-border/70 bg-background/90 pl-8 sm:pl-9 pr-7 text-xs sm:text-[13px] font-semibold text-foreground shadow-sm transition-[border-color,box-shadow] duration-200 ease-out placeholder:font-medium placeholder:text-muted-foreground/80 hover:border-primary/40 focus:border-primary focus:outline-none focus:ring-2 sm:focus:ring-4 focus:ring-primary/15"
             />
             {municipalityQuery && (
               <button
                 type="button"
                 onClick={() => setMunicipalityQuery("")}
-                className="absolute right-2 top-2.5 flex size-6 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground active:scale-90 motion-reduce:active:scale-100"
+                className="absolute right-1.5 top-1.5 sm:top-2 flex size-6 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground"
                 aria-label="Clear municipality"
               >
-                <X className="size-4" />
+                <X className="size-3.5" />
               </button>
             )}
           </div>
@@ -222,27 +222,27 @@ export function MapFilterPanel({
         </div>
 
         <div className="group relative">
-          <label className="mb-1 flex items-center gap-1.5 text-[11px] font-extrabold tracking-wide text-muted-foreground transition-colors duration-200 group-focus-within:text-primary">
+          <label className="mb-1 flex items-center gap-1 text-[10px] sm:text-[11px] font-extrabold tracking-wide text-muted-foreground transition-colors duration-200 group-focus-within:text-primary">
             वडा (Ward)
           </label>
           <div className="relative">
-            <Hash className="pointer-events-none absolute left-3 top-3.5 size-4 text-muted-foreground transition-colors duration-200 group-focus-within:text-primary" />
+            <Hash className="pointer-events-none absolute left-2.5 sm:left-3 top-2.5 sm:top-3 size-3.5 sm:size-4 text-muted-foreground transition-colors duration-200 group-focus-within:text-primary" />
             <input
               type="text"
               list={`${idPrefix}-ward`}
-              placeholder="उदा: 10 (सबै खाली)"
+              placeholder="उदा: 10 (सबै)"
               value={wardQuery}
               onChange={(e) => setWardQuery(e.target.value)}
-              className="h-11 w-full rounded-xl border-2 border-border/70 bg-background/90 pl-9 pr-8 text-[13px] font-semibold text-foreground shadow-sm transition-[border-color,box-shadow,transform] duration-200 ease-out placeholder:font-medium placeholder:text-muted-foreground/80 hover:border-primary/40 focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/15 focus:shadow-md motion-reduce:transition-none"
+              className="h-9 sm:h-10 w-full rounded-xl border-2 border-border/70 bg-background/90 pl-8 sm:pl-9 pr-7 text-xs sm:text-[13px] font-semibold text-foreground shadow-sm transition-[border-color,box-shadow] duration-200 ease-out placeholder:font-medium placeholder:text-muted-foreground/80 hover:border-primary/40 focus:border-primary focus:outline-none focus:ring-2 sm:focus:ring-4 focus:ring-primary/15"
             />
             {wardQuery && (
               <button
                 type="button"
                 onClick={() => setWardQuery("")}
-                className="absolute right-2 top-2.5 flex size-6 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground active:scale-90 motion-reduce:active:scale-100"
+                className="absolute right-1.5 top-1.5 sm:top-2 flex size-6 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground"
                 aria-label="Clear ward"
               >
-                <X className="size-4" />
+                <X className="size-3.5" />
               </button>
             )}
           </div>
@@ -254,27 +254,27 @@ export function MapFilterPanel({
         </div>
 
         <div className="group relative">
-          <label className="mb-1 flex items-center gap-1.5 text-[11px] font-extrabold tracking-wide text-muted-foreground transition-colors duration-200 group-focus-within:text-primary">
+          <label className="mb-1 flex items-center gap-1 text-[10px] sm:text-[11px] font-extrabold tracking-wide text-muted-foreground transition-colors duration-200 group-focus-within:text-primary">
             टोल / ल्यान्डमार्क (Tole)
           </label>
           <div className="relative">
-            <MapPin className="pointer-events-none absolute left-3 top-3.5 size-4 text-muted-foreground transition-colors duration-200 group-focus-within:text-primary" />
+            <MapPin className="pointer-events-none absolute left-2.5 sm:left-3 top-2.5 sm:top-3 size-3.5 sm:size-4 text-muted-foreground transition-colors duration-200 group-focus-within:text-primary" />
             <input
               type="text"
               list={`${idPrefix}-tole`}
-              placeholder="उदा: बुलबुले, काकेबिहार..."
+              placeholder="उदा: बुलबुले..."
               value={toleQuery}
               onChange={(e) => setToleQuery(e.target.value)}
-              className="h-11 w-full rounded-xl border-2 border-border/70 bg-background/90 pl-9 pr-8 text-[13px] font-semibold text-foreground shadow-sm transition-[border-color,box-shadow,transform] duration-200 ease-out placeholder:font-medium placeholder:text-muted-foreground/80 hover:border-primary/40 focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/15 focus:shadow-md motion-reduce:transition-none"
+              className="h-9 sm:h-10 w-full rounded-xl border-2 border-border/70 bg-background/90 pl-8 sm:pl-9 pr-7 text-xs sm:text-[13px] font-semibold text-foreground shadow-sm transition-[border-color,box-shadow] duration-200 ease-out placeholder:font-medium placeholder:text-muted-foreground/80 hover:border-primary/40 focus:border-primary focus:outline-none focus:ring-2 sm:focus:ring-4 focus:ring-primary/15"
             />
             {toleQuery && (
               <button
                 type="button"
                 onClick={() => setToleQuery("")}
-                className="absolute right-2 top-2.5 flex size-6 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground active:scale-90 motion-reduce:active:scale-100"
+                className="absolute right-1.5 top-1.5 sm:top-2 flex size-6 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground"
                 aria-label="Clear tole"
               >
-                <X className="size-4" />
+                <X className="size-3.5" />
               </button>
             )}
           </div>
@@ -286,41 +286,41 @@ export function MapFilterPanel({
         </div>
 
         <div className="group relative">
-          <label className="mb-1 flex items-center gap-1.5 text-[11px] font-extrabold tracking-wide text-muted-foreground transition-colors duration-200 group-focus-within:text-primary">
+          <label className="mb-1 flex items-center gap-1 text-[10px] sm:text-[11px] font-extrabold tracking-wide text-muted-foreground transition-colors duration-200 group-focus-within:text-primary">
             नाम / कार्ड / फोन / व्यवसाय
           </label>
           <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-3.5 size-4 text-muted-foreground transition-colors duration-200 group-focus-within:text-primary" />
+            <Search className="pointer-events-none absolute left-2.5 sm:left-3 top-2.5 sm:top-3 size-3.5 sm:size-4 text-muted-foreground transition-colors duration-200 group-focus-within:text-primary" />
             <input
               type="text"
               placeholder="खोज्नुहोस्..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-11 w-full rounded-xl border-2 border-border/70 bg-background/90 pl-9 pr-8 text-[13px] font-semibold text-foreground shadow-sm transition-[border-color,box-shadow,transform] duration-200 ease-out placeholder:font-medium placeholder:text-muted-foreground/80 hover:border-primary/40 focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/15 focus:shadow-md motion-reduce:transition-none"
+              className="h-9 sm:h-10 w-full rounded-xl border-2 border-border/70 bg-background/90 pl-8 sm:pl-9 pr-7 text-xs sm:text-[13px] font-semibold text-foreground shadow-sm transition-[border-color,box-shadow] duration-200 ease-out placeholder:font-medium placeholder:text-muted-foreground/80 hover:border-primary/40 focus:border-primary focus:outline-none focus:ring-2 sm:focus:ring-4 focus:ring-primary/15"
             />
             {searchQuery && (
               <button
                 type="button"
                 onClick={() => setSearchQuery("")}
-                className="absolute right-2 top-2.5 flex size-6 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground active:scale-90 motion-reduce:active:scale-100"
+                className="absolute right-1.5 top-1.5 sm:top-2 flex size-6 items-center justify-center rounded-full text-muted-foreground transition hover:bg-muted hover:text-foreground"
                 aria-label="Clear search"
               >
-                <X className="size-4" />
+                <X className="size-3.5" />
               </button>
             )}
           </div>
         </div>
 
         <div className="group">
-          <label className="mb-1 flex items-center gap-1.5 text-[11px] font-extrabold tracking-wide text-muted-foreground">
-            अवस्था फिल्टर (Status)
+          <label className="mb-1 flex items-center gap-1 text-[10px] sm:text-[11px] font-extrabold tracking-wide text-muted-foreground">
+            अवस्था (Status)
           </label>
           <AnimatedSelect
             ariaLabel="Filter status"
             value={statusFilter}
             onChange={setStatusFilter}
             options={statusOptions.map((opt) => ({ value: opt.value, label: opt.label }))}
-            className="[&>button]:h-11 [&>button]:rounded-xl [&>button]:border-2 [&>button]:border-border/70 [&>button]:px-3 [&>button]:text-[13px] [&>button]:shadow-sm [&>button]:hover:border-primary/40"
+            className="[&>button]:h-9 sm:[&>button]:h-10 [&>button]:rounded-xl [&>button]:border-2 [&>button]:border-border/70 [&>button]:px-2.5 sm:[&>button]:px-3 [&>button]:text-xs sm:[&>button]:text-[13px] [&>button]:shadow-sm [&>button]:hover:border-primary/40"
           />
         </div>
       </div>
@@ -425,14 +425,22 @@ export function SelectedToleOverlayCard({
   onClose,
   onZoomShape,
   onFilterOnlyThisTole,
+  docked = false,
 }: {
   pin: ResolvedToleMarker;
   onClose: () => void;
   onZoomShape: () => void;
   onFilterOnlyThisTole: () => void;
+  docked?: boolean;
 }) {
   return (
-    <div className="absolute bottom-3 left-3 right-3 sm:right-auto sm:max-w-sm z-[1000] rounded-xl bg-card/95 backdrop-blur-md p-3 shadow-xl border-2 border-indigo-500/50 animate-in fade-in slide-in-from-bottom-2">
+    <div
+      className={
+        docked
+          ? "w-full rounded-xl bg-card p-3.5 shadow-sm border-2 border-indigo-500/40"
+          : "absolute bottom-3 left-3 right-14 sm:right-auto sm:max-w-sm z-[1000] rounded-xl bg-card/95 backdrop-blur-md p-3 shadow-xl border-2 border-indigo-500/50 animate-in fade-in slide-in-from-bottom-2"
+      }
+    >
       <div className="flex items-start justify-between gap-2 border-b pb-1.5 mb-2">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5 flex-wrap">

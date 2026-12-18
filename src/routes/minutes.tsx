@@ -1,6 +1,7 @@
 import { hamiCacheKey } from "@/lib/hami-cache";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState, useMemo, useEffect, useRef, useCallback } from "react";
+import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useAppState, SignInPanel } from "@/components/app-shell";
@@ -174,6 +175,12 @@ function MinutesPage() {
   const [aiBusy, setAiBusy] = useState(false);
   const [aiErr, setAiErr] = useState("");
   const [viewing, setViewing] = useState<EventMinutes | null>(null);
+
+  useEffect(() => {
+    if (!viewing) return;
+    document.body.classList.add("print-voucher-open");
+    return () => document.body.classList.remove("print-voucher-open");
+  }, [viewing]);
   const [search, setSearch] = useState("");
   const [listenId, setListenId] = useState<string | null>(null);
   const [voiceErr, setVoiceErr] = useState("");
@@ -1347,162 +1354,212 @@ function MinutesPage() {
       )}
 
       {/* ════════ VIEW / PRINT MODAL ════════ */}
-      {viewing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/60 p-4 backdrop-blur-xs">
-          <div className="relative w-full max-w-2xl rounded-xl border-2 border-foreground/30 bg-card p-6 shadow-2xl text-foreground">
-            <div className="no-print mb-4 flex items-center justify-between border-b pb-3">
-              <div className="text-sm font-semibold text-muted-foreground">
-                कार्यविवरण (Meeting Minutes)
+      {viewing &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div className="print-portal fixed inset-0 z-50 overflow-auto bg-black/60 p-3 sm:p-6 backdrop-blur-xs">
+            <div className="mx-auto w-full max-w-4xl rounded-xl border-2 border-foreground/30 bg-card p-5 sm:p-8 shadow-2xl text-foreground print:max-w-none print:w-full print:rounded-none print:border-0 print:bg-white print:p-0 print:shadow-none print:text-black">
+              <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-2 border-b pb-3">
+                <div className="text-sm font-semibold text-muted-foreground">
+                  कार्यविवरण (Meeting Minutes)
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-7"
+                    title="सम्पादन गर्नुहोस्"
+                    onClick={() => {
+                      const m = viewing;
+                      setViewing(null);
+                      if (m) openEdit(m);
+                    }}
+                  >
+                    <Edit2 className="size-4" />
+                  </Button>
+                  <Button variant="outline" size="sm" onClick={() => window.print()}>
+                    <Printer className="size-4" /> प्रिन्ट गर्नुहोस्
+                  </Button>
+                  <Button variant="ghost" size="icon" onClick={() => setViewing(null)}>
+                    <X className="size-4" />
+                  </Button>
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="size-7"
-                  title="सम्पादन गर्नुहोस्"
-                  onClick={() => {
-                    const m = viewing;
-                    setViewing(null);
-                    if (m) openEdit(m);
-                  }}
-                >
-                  <Edit2 className="size-4" />
-                </Button>
-                <Button variant="outline" size="sm" onClick={() => window.print()}>
-                  <Printer className="size-4" /> प्रिन्ट गर्नुहोस्
-                </Button>
-                <Button variant="ghost" size="icon" onClick={() => setViewing(null)}>
-                  <X className="size-4" />
-                </Button>
-              </div>
-            </div>
 
-            <div className="printable-slip">
-              {/* Org header */}
-              <div className="flex items-center justify-between border-b pb-4">
-                <div className="flex items-center gap-3">
-                  <img
-                    src={config.logo_url || ""}
-                    alt={config.entity_name || "Logo"}
-                    className="size-14 rounded-sm object-contain"
-                  />
-                  <div>
-                    <h2 className="text-lg font-extrabold tracking-tight">
+              <div className="printable-slip relative flex min-h-[255mm] flex-col justify-between overflow-hidden rounded-lg bg-background p-6 sm:p-10 print:min-h-[265mm] print:rounded-none print:bg-white print:p-4 print:text-black">
+                {/* Background Watermark */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 flex select-none flex-col items-center justify-center overflow-hidden opacity-[0.04] print:opacity-[0.07]"
+                >
+                  {config.logo_url && (
+                    <img
+                      src={config.logo_url}
+                      alt=""
+                      className="max-h-64 max-w-64 object-contain grayscale"
+                    />
+                  )}
+                  <div className="mt-4 -rotate-12 text-center">
+                    <span className="block text-3xl sm:text-5xl font-black uppercase tracking-widest text-foreground print:text-black">
                       {config.entity_name || ""}
-                    </h2>
+                    </span>
                     {config.entity_sub_name && (
-                      <div className="text-xs font-semibold text-muted-foreground">
+                      <span className="mt-1 block text-sm sm:text-base font-bold text-muted-foreground print:text-black">
                         {config.entity_sub_name}
-                      </div>
+                      </span>
                     )}
-                    <div className="text-xs">
-                      {config.address || ""}
+                  </div>
+                </div>
+
+                <div className="relative z-10">
+                  {/* Org Letterhead */}
+                  <div className="flex flex-wrap items-center justify-between gap-4 border-b-2 border-foreground/80 pb-4 print:border-black">
+                    <div className="flex items-center gap-3.5">
+                      {config.logo_url && (
+                        <img
+                          src={config.logo_url}
+                          alt={config.entity_name || "Logo"}
+                          className="h-16 w-16 sm:h-20 sm:w-20 shrink-0 rounded-sm object-contain print:h-16 print:w-16"
+                        />
+                      )}
+                      <div>
+                        <h2 className="text-xl sm:text-2xl font-black tracking-tight uppercase">
+                          {config.entity_name || ""}
+                        </h2>
+                        {config.entity_sub_name && (
+                          <div className="text-xs sm:text-sm font-bold text-primary print:text-black">
+                            {config.entity_sub_name}
+                          </div>
+                        )}
+                        {config.address && (
+                          <div className="text-xs font-medium text-foreground/90 print:text-black">
+                            {config.address}
+                          </div>
+                        )}
+                        {(config.phone || config.email || config.pan_vat) && (
+                          <div className="mt-0.5 text-[11px] text-muted-foreground print:text-black">
+                            {[
+                              config.pan_vat ? `PAN/VAT: ${np(config.pan_vat)}` : "",
+                              config.phone ? `फोन: ${np(config.phone)}` : "",
+                              config.email || "",
+                            ]
+                              .filter(Boolean)
+                              .join(" • ")}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                    <div className="text-right text-xs">
+                      <div className="inline-block rounded-md border border-primary/30 bg-primary/10 px-3 py-1 font-extrabold text-primary print:border-black print:bg-transparent print:text-black">
+                        कार्यविवरण / मिनेट
+                      </div>
+                      <div className="mt-1.5 font-semibold">
+                        मिति: <span className="font-mono font-bold">{np(viewing.meeting_date)}</span>
+                      </div>
                     </div>
                   </div>
-                </div>
-                <div className="text-right text-xs">
-                  <div className="inline-block rounded-md bg-primary/10 px-2.5 py-1 font-bold text-primary">
-                    कार्यविवरण / मिनेट
-                  </div>
-                  <div className="mt-1 font-medium">मिति: {np(viewing.meeting_date)}</div>
-                </div>
-              </div>
 
-              {/* Event info */}
-              <div className="mt-4 space-y-1.5 rounded-lg border bg-muted/20 p-4 text-xs">
-                <div>
-                  <span className="text-muted-foreground">कार्यक्रम / निकाय: </span>
-                  <span className="text-sm font-extrabold">
-                    {events.find((e2) => e2.id === viewing.event_id)?.title || "—"}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-muted-foreground">स्थान: </span>
-                  <span className="font-bold">
-                    {events.find((e2) => e2.id === viewing.event_id)?.locality || "—"}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-muted-foreground">मिति: </span>
-                  <span className="font-bold font-mono">{np(viewing.meeting_date)}</span>
-                </div>
-              </div>
-
-              {/* Attendance */}
-              <div className="mt-4 text-xs">
-                <div className="border-b pb-1.5 font-bold">उपस्थिति (Attendance):</div>
-                {(["member", "advisor", "representative"] as const).map((cat) => {
-                  const list = (viewing.attendees || []).filter((a) => a.category === cat);
-                  if (list.length === 0) return null;
-                  const catLabel =
-                    cat === "member"
-                      ? "सदस्यहरू"
-                      : cat === "advisor"
-                        ? "सल्लाहकारहरू"
-                        : "प्रतिनिधिहरू";
-                  return (
-                    <p key={cat} className="mt-1.5 text-foreground">
-                      <span className="font-semibold">{catLabel}: </span>
-                      {list.map((a) => a.name).join(", ")}
-                    </p>
-                  );
-                })}
-                {(viewing.attendees || []).length === 0 && (
-                  <p className="mt-1 italic text-muted-foreground">उपस्थिति दर्ता छैन।</p>
-                )}
-              </div>
-
-              {/* Agenda & decisions */}
-              <div className="mt-4 text-xs">
-                <div className="border-b pb-1.5 font-bold">
-                  एजेन्डा तथा निर्णयहरू (Agenda & Decisions):
-                </div>
-                <ol className="mt-2 space-y-2">
-                  {(viewing.agenda || []).map((a, i) => (
-                    <li key={a.id} className="leading-relaxed">
-                      <span className="font-semibold">
-                        {i + 1}. {a.text}
+                  {/* Event info */}
+                  <div className="mt-5 grid grid-cols-1 gap-2 rounded-lg border border-border/80 bg-muted/20 p-4 text-xs sm:grid-cols-3 print:border-black/40 print:bg-transparent">
+                    <div className="sm:col-span-2">
+                      <span className="text-muted-foreground print:text-black/70">कार्यक्रम / निकाय: </span>
+                      <span className="text-sm font-extrabold">
+                        {events.find((e2) => e2.id === viewing.event_id)?.title || "—"}
                       </span>
-                      {a.decision && (
-                        <div className="text-muted-foreground">
-                          निर्णय: <span className="font-medium text-foreground">{a.decision}</span>
-                        </div>
-                      )}
-                      <div
-                        className={
-                          "text-[10px] font-bold " +
-                          (a.done ? "text-success" : "text-warning")
-                        }
-                      >
-                        {a.done ? "✓ कार्यान्वयन पूरा" : "○ अर्को सभामा जारी"}
-                      </div>
-                    </li>
-                  ))}
-                </ol>
-              </div>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground print:text-black/70">मिति: </span>
+                      <span className="font-bold font-mono">{np(viewing.meeting_date)}</span>
+                    </div>
+                    <div className="sm:col-span-3">
+                      <span className="text-muted-foreground print:text-black/70">स्थान: </span>
+                      <span className="font-bold">
+                        {events.find((e2) => e2.id === viewing.event_id)?.locality || "—"}
+                      </span>
+                    </div>
+                  </div>
 
-              {/* AI drafted minutes */}
-              {viewing.draft && (
-                <div className="mt-4 whitespace-pre-wrap border-t pt-3 text-xs leading-relaxed">
-                  {viewing.draft}
-                </div>
-              )}
+                  {/* Attendance */}
+                  <div className="mt-5 text-xs">
+                    <div className="border-b border-border/80 pb-1.5 text-sm font-bold print:border-black/40">
+                      उपस्थिति (Attendance):
+                    </div>
+                    {(["member", "advisor", "representative"] as const).map((cat) => {
+                      const list = (viewing.attendees || []).filter((a) => a.category === cat);
+                      if (list.length === 0) return null;
+                      const catLabel =
+                        cat === "member"
+                          ? "सदस्यहरू"
+                          : cat === "advisor"
+                            ? "सल्लाहकारहरू"
+                            : "प्रतिनिधिहरू";
+                      return (
+                        <p key={cat} className="mt-2 leading-relaxed text-foreground print:text-black">
+                          <span className="font-semibold">{catLabel}: </span>
+                          {list.map((a) => a.name).join(", ")}
+                        </p>
+                      );
+                    })}
+                    {(viewing.attendees || []).length === 0 && (
+                      <p className="mt-1.5 italic text-muted-foreground print:text-black/70">
+                        उपस्थिति दर्ता छैन।
+                      </p>
+                    )}
+                  </div>
 
-              {/* Signatures */}
-              <div className="mt-10 flex justify-between pt-4 text-xs">
-                <div className="text-center">
-                  <div className="h-10 w-36 border-b border-foreground/40" />
-                  <div className="pt-1 font-medium">सचिवको सही</div>
+                  {/* Agenda & decisions */}
+                  <div className="mt-5 text-xs">
+                    <div className="border-b border-border/80 pb-1.5 text-sm font-bold print:border-black/40">
+                      एजेन्डा तथा निर्णयहरू (Agenda & Decisions):
+                    </div>
+                    <ol className="mt-2.5 space-y-2.5">
+                      {(viewing.agenda || []).map((a, i) => (
+                        <li key={a.id} className="break-inside-avoid leading-relaxed">
+                          <span className="font-semibold">
+                            {np(i + 1)}. {a.text}
+                          </span>
+                          {a.decision && (
+                            <div className="mt-0.5 pl-4 text-muted-foreground print:text-black/85">
+                              निर्णय: <span className="font-medium text-foreground print:text-black">{a.decision}</span>
+                            </div>
+                          )}
+                          <div
+                            className={
+                              "mt-0.5 pl-4 text-[10px] font-bold " +
+                              (a.done ? "text-success print:text-black" : "text-warning print:text-black")
+                            }
+                          >
+                            {a.done ? "✓ कार्यान्वयन पूरा" : "○ अर्को सभामा जारी"}
+                          </div>
+                        </li>
+                      ))}
+                    </ol>
+                  </div>
+
+                  {/* AI drafted minutes */}
+                  {viewing.draft && (
+                    <div className="mt-5 whitespace-pre-wrap border-t border-border/80 pt-3.5 text-xs leading-relaxed print:border-black/40">
+                      {viewing.draft}
+                    </div>
+                  )}
                 </div>
-                <div className="text-center">
-                  <div className="h-10 w-36 border-b border-foreground/40" />
-                  <div className="pt-1 font-medium">अध्यक्षको सही</div>
+
+                {/* Signatures */}
+                <div className="relative z-10 mt-auto flex justify-between pt-14 text-xs break-inside-avoid">
+                  <div className="text-center">
+                    <div className="h-10 w-40 border-b border-foreground/50 print:border-black" />
+                    <div className="pt-1.5 font-semibold">सचिवको सही</div>
+                  </div>
+                  <div className="text-center">
+                    <div className="h-10 w-40 border-b border-foreground/50 print:border-black" />
+                    <div className="pt-1.5 font-semibold">अध्यक्षको सही</div>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body,
+        )}
     </main>
   );
 }

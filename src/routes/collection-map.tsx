@@ -1108,9 +1108,10 @@ function CollectionMapPage() {
       center: NEPAL_CENTER,
       zoom: 7,
       preferCanvas: true,
-      zoomControl: true,
+      zoomControl: false,
       attributionControl: false,
     });
+    L.control.zoom({ position: "bottomright" }).addTo(map);
 
     toleShapesLayerRef.current = L.layerGroup().addTo(map);
     const markersLayer = L.layerGroup().addTo(map);
@@ -2098,345 +2099,379 @@ function CollectionMapPage() {
         </div>
       )}
 
-      {/* Main Map View Area with Floating Overlay Panels */}
-      {/* leaflet-map-wrapper creates an isolated stacking context so Leaflet's
-          internal z-indexes don't bleed above the sticky app navbar on mobile. */}
-      <div
-        ref={mapWrapperRef}
-        className={`leaflet-map-wrapper relative w-full overflow-hidden rounded-xl border-2 border-border shadow-lg ${
-          mapFull ? "map-fullscreen" : ""
-        } ${hideTopBar ? "map-expanded" : ""}`}
-      >
-        {/* Leaflet Map Canvas */}
-        <div
-          ref={mapContainerRef}
-          className={`h-full w-full bg-muted ${settingDriverMode ? "cursor-crosshair" : ""}`}
-        />
-
-        {/* Clean Map View Controls (Navigate, Legend toggle, Map Style) */}
-        <div className="absolute top-3 right-3 z-[1001] flex items-center gap-1.5 bg-card/95 backdrop-blur-md p-1 pl-1.5 rounded-full border border-border shadow-md">
-          {selectedCustomer && (
-            <button
-              type="button"
-              title="ग्राहकसम्म Google Maps navigation (Navigate)"
-              onClick={() => handleOpenDirections(selectedCustomer)}
-              className="rounded-full bg-primary p-1.5 text-white shadow-xs hover:bg-primary/90"
-            >
-              <Navigation className="size-3.5" />
-            </button>
-          )}
-          <button
-            type="button"
-            title="नक्सा संकेत (Legend) खोल्नुहोस्/बन्द गर्नुहोस्"
-            onClick={() => setLegendOpen((v) => !v)}
-            className={`rounded-full p-1.5 text-xs font-bold transition-all ${
-              legendOpen
-                ? "bg-primary text-primary-foreground shadow-xs"
-                : "bg-muted/70 hover:bg-muted text-foreground"
-            }`}
-          >
-            <Info className="size-3.5" />
-          </button>
-          <select
-            value={mapStyle}
-            onChange={(e) => setMapStyle(e.target.value as MapStyleKey)}
-            className="max-w-[145px] sm:max-w-[165px] truncate rounded-full bg-card px-2 py-1 text-[11px] text-foreground border border-border/80 hover:bg-accent cursor-pointer focus:outline-none"
-            title="नक्सा प्रकार छान्नुहोस् (Select map style)"
-          >
-            {MAP_STYLE_GROUPS.map((group) => (
-              <optgroup key={group.label} label={group.label}>
-                {group.keys.map((key) => (
-                  <option key={key} value={key}>{MAP_STYLES[key].label}</option>
-                ))}
-              </optgroup>
-            ))}
-          </select>
-          <button
-            type="button"
-            title={mapFull ? "Exit Fullscreen" : "Fullscreen Map"}
-            onClick={toggleMapFullscreen}
-            className="rounded-full p-1.5 text-foreground bg-muted/70 hover:bg-muted transition-all"
-          >
-            {mapFull ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
-          </button>
-        </div>
-
-        {/* Collapsible Legend Pill (hidden by default so map stays uncluttered) */}
-        {legendOpen && !toleShape && (
-          <div className="absolute top-3 left-3 z-[1000] rounded-lg bg-card/95 backdrop-blur-md p-2.5 shadow-lg border border-border/80 text-[11px] max-w-[210px]">
-            <div className="font-bold text-foreground mb-1.5 flex items-center justify-between gap-2">
-              <span className="flex items-center gap-1">
-                <span className="size-2 rounded-full bg-destructive" />
-                <span>बक्यौता संकेत</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => setLegendOpen(false)}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-3" />
-              </button>
-            </div>
-            <div className="space-y-1 text-muted-foreground">
-              <div className="flex items-center gap-2">
-                <span className="size-4 rounded-full bg-destructive text-white text-[8px] font-bold flex items-center justify-center shrink-0">
-                  5k+
-                </span>
-                <span>बाँकी बक्यौता</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="size-3 rounded-full bg-success shrink-0" />
-                <span>चुक्ता / बाँकी छैन</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="size-3 rounded-full bg-[#8b5cf6] shrink-0" />
-                <span>घरमा नभेटिएको</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="size-3 rounded border-2 border-indigo-600 bg-indigo-500/20 shrink-0" />
-                <span>टोल वास्तविक आकार (GPS)</span>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Selected tole panel: total amount to collect + top-10 homes to pay */}
-        {toleShape && (
-          <div className="absolute top-3 left-3 z-[1000] w-[245px] max-h-[65%] overflow-y-auto rounded-lg border border-primary/40 bg-card/95 p-2.5 text-[11px] shadow-lg backdrop-blur-md">
-            <div className="mb-1.5 flex items-center justify-between gap-2">
-              <span className="flex min-w-0 items-center gap-1 font-bold text-foreground">
-                <Wallet className="size-3.5 shrink-0 text-destructive" />
-                <span className="truncate">टोल: {activeShapeToleLabel}</span>
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  setToleQuery("");
-                  setSelectedTolePin(null);
-                }}
-                className="rounded-full p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
-                title="टोल छान्न बन्द गर्नुहोस्"
-              >
-                ✕
-              </button>
-            </div>
-
-            <div className="mb-2 flex items-center justify-between rounded-lg border border-destructive/20 bg-destructive/10 px-2 py-1.5">
-              <span className="font-semibold text-muted-foreground">संकलन बाँकी</span>
-              <span className="font-mono font-extrabold text-destructive">
-                {money(toleShape.totalDue)}
-              </span>
-            </div>
-
-            <div className="mb-1.5 font-bold text-foreground">शीर्ष १० बक्यौता घर</div>
-
-            {toleShape.topHomes.length === 0 ? (
-              <div className="rounded-md border border-success/20 bg-success/10 px-2 py-2 text-center font-semibold text-success">
-                ✓ यो टोलका सबै घर चुक्ता छन्
-              </div>
-            ) : (
-              <div className="space-y-1">
-                {toleShape.topHomes.map((h, i) => (
-                  <button
-                    key={`${h.ward}-${h.card}`}
-                    type="button"
-                    onClick={() => navigate({ to: "/", search: { card: h.card, ward: h.ward } })}
-                    className="flex w-full items-center gap-2 rounded-md border border-border/60 bg-background/70 px-2 py-1.5 text-left transition-colors hover:border-primary/50 hover:bg-primary/10"
-                    title="रसिद काट्न खोल्नुहोस् (Open new receipt)"
-                  >
-                    <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[10px] font-extrabold text-primary">
-                      {i + 1}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-bold text-foreground">{h.name}</span>
-                      <span className="block text-[10px] text-muted-foreground">
-                        कार्ड {h.card} • वडा {h.ward}
-                      </span>
-                    </span>
-                    <span className="shrink-0 font-mono font-bold text-destructive">
-                      {money(h.dueAmount)}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <p className="mt-1.5 text-[10px] text-muted-foreground">
-              घरमा क्लिक गरेर सीधै रसिद काट्नुहोस् →
-            </p>
-          </div>
-        )}
-
-        {/* Selected Registered Tole Overlay Card */}
-        {selectedTolePin && !selectedCustomer && (
-          <SelectedToleOverlayCard
-            pin={selectedTolePin}
-            onClose={() => setSelectedTolePin(null)}
-            onZoomShape={() => {
-              const map = mapRef.current;
-              if (!map) return;
-              if (selectedTolePin.shape && selectedTolePin.shape.points.length > 0) {
-                map.fitBounds(L.latLngBounds(selectedTolePin.shape.points), {
-                  padding: [45, 45],
-                  maxZoom: 17,
-                });
-              } else {
-                map.flyTo([selectedTolePin.trueLat, selectedTolePin.trueLng], 16, { duration: 0.7 });
+      {/* Main Map View Area + Responsive Mobile Docked Cards */}
+      {(() => {
+        const renderToleDuesPanel = (docked: boolean) => {
+          if (!toleShape) return null;
+          return (
+            <div
+              className={
+                docked
+                  ? "w-full max-h-[260px] overflow-y-auto rounded-xl border border-primary/40 bg-card p-3 text-xs shadow-sm"
+                  : mapFull
+                    ? "absolute bottom-2.5 left-2.5 right-12 z-[1000] max-h-[42vh] overflow-y-auto rounded-xl border border-primary/40 bg-card/95 p-3 text-[11px] shadow-xl backdrop-blur-md sm:bottom-auto sm:top-14 sm:left-auto sm:right-3 sm:w-[250px] sm:max-h-[calc(100%-135px)]"
+                    : "absolute top-14 right-3 z-[1000] w-[250px] max-h-[calc(100%-135px)] overflow-y-auto rounded-xl border border-primary/40 bg-card/95 p-2.5 text-[11px] shadow-lg backdrop-blur-md"
               }
-            }}
-            onFilterOnlyThisTole={() => {
-              setWardQuery(selectedTolePin.tole.ward);
-              setToleQuery(selectedTolePin.tole.tole);
-              setMunicipalityQuery(selectedTolePin.tole.municipality);
-            }}
-          />
-        )}
+            >
+              <div className="mb-1.5 flex items-center justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-1 font-bold text-foreground">
+                  <Wallet className="size-3.5 shrink-0 text-destructive" />
+                  <span className="truncate">टोल: {activeShapeToleLabel}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setToleQuery("");
+                    setSelectedTolePin(null);
+                  }}
+                  className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  title="टोल छान्न बन्द गर्नुहोस्"
+                >
+                  ✕
+                </button>
+              </div>
 
-        {/* Setting Driver Mode Alert Banner on Map */}
-        {settingDriverMode && (
-          <div className="absolute top-3 left-1/2 -translate-x-1/2 z-[1000] rounded-lg bg-warning text-warning-foreground font-bold text-xs px-3 py-1.5 shadow-xl animate-bounce flex items-center gap-1.5">
-            <MousePointer className="size-4" />
-            <span>नक्सामा जहाँ गाडी छ त्यहाँ क्लिक गर्नुहोस्</span>
-          </div>
-        )}
+              <div className="mb-2 flex items-center justify-between rounded-lg border border-destructive/20 bg-destructive/10 px-2.5 py-1.5">
+                <span className="font-semibold text-muted-foreground">संकलन बाँकी</span>
+                <span className="font-mono font-extrabold text-destructive">
+                  {money(toleShape.totalDue)}
+                </span>
+              </div>
 
-        {/* Selected Customer Floating Card (Bottom-Center / Bottom-Left) */}
-        {selectedCustomer && (
-          <div className="absolute bottom-4 left-4 right-4 sm:right-auto sm:max-w-md z-[1000] rounded-xl bg-card/95 backdrop-blur-md p-4 shadow-2xl border-2 border-primary/50 animate-in fade-in slide-in-from-bottom-4">
-            <div className="flex items-start justify-between gap-2 border-b pb-2 mb-2.5">
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h3 className="font-extrabold text-base text-foreground">
-                    {selectedCustomer.name}
-                  </h3>
-                  <span className="rounded bg-primary/10 border border-primary/30 px-1.5 py-0.5 font-mono text-xs font-bold text-primary">
-                    कार्ड: {selectedCustomer.card}
+              <div className="mb-1.5 font-bold text-foreground">शीर्ष १० बक्यौता घर</div>
+
+              {toleShape.topHomes.length === 0 ? (
+                <div className="rounded-md border border-success/20 bg-success/10 px-2 py-2 text-center font-semibold text-success">
+                  ✓ यो टोलका सबै घर चुक्ता छन्
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  {toleShape.topHomes.map((h, i) => (
+                    <button
+                      key={`${h.ward}-${h.card}`}
+                      type="button"
+                      onClick={() => navigate({ to: "/", search: { card: h.card, ward: h.ward } })}
+                      className="flex w-full items-center gap-2 rounded-md border border-border/60 bg-background/70 px-2 py-1.5 text-left transition-colors hover:border-primary/50 hover:bg-primary/10"
+                      title="रसिद काट्न खोल्नुहोस् (Open new receipt)"
+                    >
+                      <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/15 text-[10px] font-extrabold text-primary">
+                        {i + 1}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-bold text-foreground">{h.name}</span>
+                        <span className="block text-[10px] text-muted-foreground">
+                          कार्ड {h.card} • वडा {h.ward}
+                        </span>
+                      </span>
+                      <span className="shrink-0 font-mono font-bold text-destructive">
+                        {money(h.dueAmount)}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <p className="mt-1.5 text-[10px] text-muted-foreground">
+                घरमा क्लिक गरेर सीधै रसिद काट्नुहोस् →
+              </p>
+            </div>
+          );
+        };
+
+        const renderSelectedToleCard = (docked: boolean) => {
+          if (!selectedTolePin || selectedCustomer) return null;
+          return (
+            <SelectedToleOverlayCard
+              docked={docked}
+              pin={selectedTolePin}
+              onClose={() => setSelectedTolePin(null)}
+              onZoomShape={() => {
+                const map = mapRef.current;
+                if (!map) return;
+                if (selectedTolePin.shape && selectedTolePin.shape.points.length > 0) {
+                  map.fitBounds(L.latLngBounds(selectedTolePin.shape.points), {
+                    padding: [45, 45],
+                    maxZoom: 17,
+                  });
+                } else {
+                  map.flyTo([selectedTolePin.trueLat, selectedTolePin.trueLng], 16, { duration: 0.7 });
+                }
+              }}
+              onFilterOnlyThisTole={() => {
+                setWardQuery(selectedTolePin.tole.ward);
+                setToleQuery(selectedTolePin.tole.tole);
+                setMunicipalityQuery(selectedTolePin.tole.municipality);
+              }}
+            />
+          );
+        };
+
+        const renderSelectedCustomerCard = (docked: boolean) => {
+          if (!selectedCustomer) return null;
+          return (
+            <div
+              className={
+                docked
+                  ? "w-full rounded-xl bg-card p-3.5 shadow-sm border-2 border-primary/40"
+                  : "absolute bottom-2.5 left-2.5 right-12 sm:bottom-3 sm:left-3 sm:right-auto sm:max-w-md z-[1000] max-h-[45vh] overflow-y-auto rounded-xl bg-card/95 backdrop-blur-md p-3.5 sm:p-4 shadow-2xl border-2 border-primary/50 animate-in fade-in slide-in-from-bottom-4"
+              }
+            >
+              <div className="flex items-start justify-between gap-2 border-b pb-2 mb-2.5">
+                <div>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="font-extrabold text-base text-foreground">
+                      {selectedCustomer.name}
+                    </h3>
+                    <span className="rounded bg-primary/10 border border-primary/30 px-1.5 py-0.5 font-mono text-xs font-bold text-primary">
+                      कार्ड: {selectedCustomer.card}
+                    </span>
+                    {selectedCustomer.isApproximateArea && (
+                      <span className="rounded bg-warning/10 border border-warning/30 px-1.5 py-0.5 text-[10px] font-bold text-warning">
+                        वडा {selectedCustomer.ward} क्षेत्र
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    वडा {selectedCustomer.ward}, टोल: {selectedCustomer.tole}
+                    {selectedCustomer.full_address && ` • ${selectedCustomer.full_address}`}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedCustomer(null)}
+                  className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* Customer Due Highlight & Distance */}
+              <div className="grid grid-cols-2 gap-2 mb-3">
+                <div className="rounded-lg bg-destructive/10 border border-destructive/20 p-2 text-center">
+                  <span className="block text-[10px] text-muted-foreground">
+                    बाँकी बक्यौता (Due Amount)
                   </span>
-                  {selectedCustomer.isApproximateArea && (
-                    <span className="rounded bg-warning/10 border border-warning/30 px-1.5 py-0.5 text-[10px] font-bold text-warning">
-                      वडा {selectedCustomer.ward} क्षेत्र
+                  <span className="font-mono text-base font-extrabold text-destructive">
+                    {selectedCustomer.dueAmount > 0
+                      ? money(selectedCustomer.dueAmount)
+                      : "✓ कुनै छैन"}
+                  </span>
+                  {selectedCustomer.dueMonths.length > 0 && (
+                    <span className="block text-[10px] font-semibold text-destructive">
+                      {selectedCustomer.dueMonths.length} महिना बाँकी ({selectedCustomer.overdueCount}{" "}
+                      Overdue)
                     </span>
                   )}
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  वडा {selectedCustomer.ward}, टोल: {selectedCustomer.tole}
-                  {selectedCustomer.full_address && ` • ${selectedCustomer.full_address}`}
-                </p>
-              </div>
 
-              <button
-                type="button"
-                onClick={() => setSelectedCustomer(null)}
-                className="rounded-full p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* Customer Due Highlight & Distance */}
-            <div className="grid grid-cols-2 gap-2 mb-3">
-              <div className="rounded-lg bg-destructive/10 border border-destructive/20 p-2 text-center">
-                <span className="block text-[10px] text-muted-foreground">
-                  बाँकी बक्यौता (Due Amount)
-                </span>
-                <span className="font-mono text-base font-extrabold text-destructive">
-                  {selectedCustomer.dueAmount > 0
-                    ? money(selectedCustomer.dueAmount)
-                    : "✓ कुनै छैन"}
-                </span>
-                {selectedCustomer.dueMonths.length > 0 && (
-                  <span className="block text-[10px] font-semibold text-destructive">
-                    {selectedCustomer.dueMonths.length} महिना बाँकी ({selectedCustomer.overdueCount}{" "}
-                    Overdue)
+                <div className="rounded-lg bg-muted/60 p-2 text-center flex flex-col justify-center">
+                  <span className="block text-[10px] text-muted-foreground">
+                    मासिक दर (Monthly Rate)
                   </span>
-                )}
+                  <span className="font-mono text-sm font-bold text-foreground">
+                    {money(selectedCustomer.monthlyFee)}/महिना
+                  </span>
+                  {(() => {
+                    const selectedDist = driverLocation
+                      ? getDistanceInMeters(
+                          driverLocation.latitude,
+                          driverLocation.longitude,
+                          selectedCustomer.displayLat,
+                          selectedCustomer.displayLng,
+                        )
+                      : undefined;
+                    return selectedDist !== undefined ? (
+                      <div className="mt-1 pt-1 border-t border-border/60">
+                        <span className="block text-xs font-extrabold text-info">
+                          📍 {formatDistance(selectedDist)} टाढा
+                        </span>
+                        <span className="block text-[10px] text-muted-foreground">
+                          {formatDrivingTime(selectedDist)}
+                        </span>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSettingDriverMode(true);
+                          setLocatingStatus("👉 नक्सामा चालक/गाडी भएको ठाउँमा क्लिक गर्नुहोस्...");
+                        }}
+                        className="mt-1 text-[10px] font-bold text-info hover:underline"
+                      >
+                        + गाडीको स्थान तोक्नुहोस्
+                      </button>
+                    );
+                  })()}
+                </div>
               </div>
 
-              <div className="rounded-lg bg-muted/60 p-2 text-center flex flex-col justify-center">
-                <span className="block text-[10px] text-muted-foreground">
-                  मासिक दर (Monthly Rate)
-                </span>
-                <span className="font-mono text-sm font-bold text-foreground">
-                  {money(selectedCustomer.monthlyFee)}/महिना
-                </span>
-                {(() => {
-                  const selectedDist = driverLocation
-                    ? getDistanceInMeters(
-                        driverLocation.latitude,
-                        driverLocation.longitude,
-                        selectedCustomer.displayLat,
-                        selectedCustomer.displayLng,
-                      )
-                    : undefined;
-                  return selectedDist !== undefined ? (
-                    <div className="mt-1 pt-1 border-t border-border/60">
-                      <span className="block text-xs font-extrabold text-info">
-                        📍 {formatDistance(selectedDist)} टाढा
-                      </span>
-                      <span className="block text-[10px] text-muted-foreground">
-                        {formatDrivingTime(selectedDist)}
-                      </span>
-                    </div>
-                  ) : (
+              {/* Actions: Navigation & Receipt Creation */}
+              <div className="flex flex-wrap items-center gap-2 pt-1 border-t">
+                {selectedCustomer.phone && (
+                  <Button asChild size="sm" variant="outline" className="h-9 gap-1 text-xs">
+                    <a href={`tel:${selectedCustomer.phone}`}>
+                      <Phone className="size-3.5 text-success" />
+                      <span>फोन ({selectedCustomer.phone})</span>
+                    </a>
+                  </Button>
+                )}
+
+                <CustomerPhotoButton value={selectedCustomer.locality_photo} />
+
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => handleOpenDirections(selectedCustomer)}
+                  className="h-9 gap-1 text-xs border-info/40 text-info hover:bg-info/10"
+                  title="Google Maps मा दिशा हेर्नुहोस्"
+                >
+                  <Navigation className="size-3.5" />
+                  <span>दिशा (Drive)</span>
+                </Button>
+
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => handleCreateReceipt(selectedCustomer)}
+                  className="flex-1 h-9 gap-1.5 bg-primary font-extrabold text-primary-foreground hover:opacity-90 shadow-md"
+                >
+                  <Receipt className="size-4" />
+                  <span>रसिद काट्नुहोस्</span>
+                </Button>
+              </div>
+            </div>
+          );
+        };
+
+        return (
+          <>
+            <div
+              ref={mapWrapperRef}
+              className={`leaflet-map-wrapper relative w-full overflow-hidden rounded-xl border-2 border-border shadow-lg ${
+                mapFull ? "map-fullscreen" : ""
+              } ${hideTopBar ? "map-expanded" : ""}`}
+            >
+              {/* Leaflet Map Canvas */}
+              <div
+                ref={mapContainerRef}
+                className={`h-full w-full bg-muted ${settingDriverMode ? "cursor-crosshair" : ""}`}
+              />
+
+              {/* Clean Map View Controls (Navigate, Legend toggle, Map Style, Fullscreen) */}
+              <div className="absolute top-2.5 right-2.5 z-[1001] flex max-w-[calc(100%-1.25rem)] items-center gap-1 sm:gap-1.5 bg-card/95 backdrop-blur-md p-1 pl-1.5 rounded-full border border-border shadow-md">
+                {selectedCustomer && (
+                  <button
+                    type="button"
+                    title="ग्राहकसम्म Google Maps navigation (Navigate)"
+                    onClick={() => handleOpenDirections(selectedCustomer)}
+                    className="rounded-full bg-primary p-1.5 text-white shadow-xs hover:bg-primary/90"
+                  >
+                    <Navigation className="size-3.5" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  title="नक्सा संकेत (Legend) खोल्नुहोस्/बन्द गर्नुहोस्"
+                  onClick={() => setLegendOpen((v) => !v)}
+                  className={`rounded-full p-1.5 text-xs font-bold transition-all ${
+                    legendOpen
+                      ? "bg-primary text-primary-foreground shadow-xs"
+                      : "bg-muted/70 hover:bg-muted text-foreground"
+                  }`}
+                >
+                  <Info className="size-3.5" />
+                </button>
+                <select
+                  value={mapStyle}
+                  onChange={(e) => setMapStyle(e.target.value as MapStyleKey)}
+                  className="max-w-[115px] sm:max-w-[165px] truncate rounded-full bg-card px-2 py-1 text-[11px] text-foreground border border-border/80 hover:bg-accent cursor-pointer focus:outline-none"
+                  title="नक्सा प्रकार छान्नुहोस् (Select map style)"
+                >
+                  {MAP_STYLE_GROUPS.map((group) => (
+                    <optgroup key={group.label} label={group.label}>
+                      {group.keys.map((key) => (
+                        <option key={key} value={key}>{MAP_STYLES[key].label}</option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  title={mapFull ? "Exit Fullscreen" : "Fullscreen Map"}
+                  onClick={toggleMapFullscreen}
+                  className="rounded-full p-1.5 text-foreground bg-muted/70 hover:bg-muted transition-all"
+                >
+                  {mapFull ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
+                </button>
+              </div>
+
+              {/* Collapsible Legend Pill — docked cleanly below the top-right bar */}
+              {legendOpen && (
+                <div className="absolute top-14 right-2.5 z-[1005] rounded-lg bg-card/95 backdrop-blur-md p-2.5 shadow-lg border border-border/80 text-[11px] max-w-[215px]">
+                  <div className="font-bold text-foreground mb-1.5 flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1">
+                      <span className="size-2 rounded-full bg-destructive" />
+                      <span>बक्यौता संकेत</span>
+                    </span>
                     <button
                       type="button"
-                      onClick={() => {
-                        setSettingDriverMode(true);
-                        setLocatingStatus("👉 नक्सामा चालक/गाडी भएको ठाउँमा क्लिक गर्नुहोस्...");
-                      }}
-                      className="mt-1 text-[10px] font-bold text-info hover:underline"
+                      onClick={() => setLegendOpen(false)}
+                      className="text-muted-foreground hover:text-foreground"
                     >
-                      + गाडीको स्थान तोक्नुहोस्
+                      <X className="size-3" />
                     </button>
-                  );
-                })()}
-              </div>
-            </div>
-
-            {/* Actions: Navigation & Receipt Creation */}
-            <div className="flex flex-wrap items-center gap-2 pt-1 border-t">
-              {/* Phone Call */}
-              {selectedCustomer.phone && (
-                <Button asChild size="sm" variant="outline" className="h-9 gap-1 text-xs">
-                  <a href={`tel:${selectedCustomer.phone}`}>
-                    <Phone className="size-3.5 text-success" />
-                    <span>फोन ({selectedCustomer.phone})</span>
-                  </a>
-                </Button>
+                  </div>
+                  <div className="space-y-1 text-muted-foreground">
+                    <div className="flex items-center gap-2">
+                      <span className="size-4 rounded-full bg-destructive text-white text-[8px] font-bold flex items-center justify-center shrink-0">
+                        5k+
+                      </span>
+                      <span>बाँकी बक्यौता</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="size-3 rounded-full bg-success shrink-0" />
+                      <span>चुक्ता / बाँकी छैन</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="size-3 rounded-full bg-[#8b5cf6] shrink-0" />
+                      <span>घरमा नभेटिएको</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="size-3 rounded border-2 border-indigo-600 bg-indigo-500/20 shrink-0" />
+                      <span>टोल वास्तविक आकार (GPS)</span>
+                    </div>
+                  </div>
+                </div>
               )}
 
-              {/* Customer Photo (fullscreen viewer) */}
-              <CustomerPhotoButton value={selectedCustomer.locality_photo} />
+              {settingDriverMode && (
+                <div className="absolute top-14 left-1/2 -translate-x-1/2 z-[1000] max-w-[90%] truncate rounded-lg bg-warning text-warning-foreground font-bold text-xs px-3 py-1.5 shadow-xl flex items-center gap-1.5">
+                  <MousePointer className="size-4 shrink-0" />
+                  <span className="truncate">नक्सामा जहाँ गाडी छ त्यहाँ क्लिक गर्नुहोस्</span>
+                </div>
+              )}
 
-              {/* Google Maps Turn-by-Turn Driving Navigation */}
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => handleOpenDirections(selectedCustomer)}
-                className="h-9 gap-1 text-xs border-info/40 text-info hover:bg-info/10"
-                title="Google Maps मा दिशा हेर्नुहोस्"
-              >
-                <Navigation className="size-3.5" />
-                <span>दिशा (Drive)</span>
-              </Button>
+              {/* Desktop / Fullscreen Overlays */}
+              {mapFull ? (
+                <>
+                  {selectedCustomer
+                    ? renderSelectedCustomerCard(false)
+                    : selectedTolePin
+                      ? renderSelectedToleCard(false)
+                      : renderToleDuesPanel(false)}
+                </>
+              ) : (
+                <div className="hidden sm:block">
+                  {renderToleDuesPanel(false)}
+                  {renderSelectedToleCard(false)}
+                  {renderSelectedCustomerCard(false)}
+                </div>
+              )}
 
-              {/* ONE-CLICK CREATE RECEIPT */}
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => handleCreateReceipt(selectedCustomer)}
-                className="flex-1 h-9 gap-1.5 bg-primary font-extrabold text-primary-foreground hover:opacity-90 shadow-md"
-              >
-                <Receipt className="size-4" />
-                <span>रसिद काट्नुहोस्</span>
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* Customer List Drawer (Collapsible Right Side) */}
-        {sidebarOpen && (
+              {/* Customer List Drawer (Collapsible Right Side) */}
+              {sidebarOpen && (
           <div
             className={`absolute top-0 right-0 bottom-0 z-[1000] w-full sm:w-80 bg-card/95 backdrop-blur-md shadow-2xl border-l border-border flex flex-col animate-in slide-in-from-right duration-200`}
           >
@@ -2571,6 +2606,18 @@ function CollectionMapPage() {
           </div>
         )}
       </div>
+
+      {/* Mobile Docked Cards (stacked cleanly BELOW the map without overlap) */}
+      {!mapFull && (selectedCustomer || selectedTolePin || toleShape) && (
+        <div className="mt-2.5 sm:hidden space-y-2.5">
+          {renderSelectedCustomerCard(true)}
+          {renderSelectedToleCard(true)}
+          {renderToleDuesPanel(true)}
+        </div>
+      )}
+    </>
+  );
+})()}
       </div>
     </WorkspacePage>
   );

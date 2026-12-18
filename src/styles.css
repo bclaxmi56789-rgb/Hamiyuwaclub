@@ -448,7 +448,15 @@
 /* When a voucher overlay is open, print only the voucher itself */
 @media print {
   body.print-voucher-open > :not(.print-portal) { display: none !important; }
-  .print-portal { position: static !important; overflow: visible !important; background: none !important; padding: 0 !important; }
+  .print-portal {
+    position: static !important;
+    overflow: visible !important;
+    background: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
   .print-portal .no-print { display: none !important; }
 }
 
@@ -478,10 +486,18 @@
  */
 .leaflet-map-wrapper {
   isolation: isolate;
-  /* Use small viewport height on mobile so the map never grows behind the
-     browser's chrome (address bar, bottom bar) or the sticky app navbar.   */
-  height: calc(100svh - 260px);
-  min-height: 420px;
+  /* Fit comfortably inside mobile viewports while leaving room for docked cards below */
+  height: 52svh;
+  min-height: 330px;
+  max-height: 440px;
+}
+
+@media (min-width: 640px) {
+  .leaflet-map-wrapper {
+    height: calc(100svh - 250px);
+    min-height: 440px;
+    max-height: none;
+  }
 }
 
 @media (min-width: 1024px) {
