@@ -1157,7 +1157,7 @@ function ToleMasterPage() {
                   ✓ सबै टोलहरू पहिले नै वीरेन्द्रनगर वडा १० का ३२ आधिकारिक टोलमा रूपान्तरण भइसकेका छन्।
                 </div>
               ) : (
-                <div className="max-h-64 overflow-y-auto rounded-lg border">
+                <div className="max-h-64 overflow-auto rounded-lg border">
                   <table className="w-full text-left text-xs">
                     <thead className="bg-muted/60 border-b font-bold text-muted-foreground sticky top-0">
                       <tr>

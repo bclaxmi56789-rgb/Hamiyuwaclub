@@ -9,10 +9,11 @@ import {
   Scripts,
   type ErrorComponentProps,
 } from "@tanstack/react-router";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
+import { formatAppError } from "../lib/error-handling";
 import { AppShell } from "@/components/app-shell";
 
 function NotFoundComponent() {
@@ -44,24 +45,27 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
     reportLovableError(error, { boundary: "tanstack_root_error_component" });
   }, [error]);
 
-  const errorMessage = error instanceof Error ? `${error.name}: ${error.message}\n${error.stack}` : String(error);
+  const formatted = formatAppError(error);
+  const stackTrace = error instanceof Error && error.stack ? `${formatted.technical}\n${error.stack}` : formatted.technical;
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-2xl text-center">
         <h1 className="text-xl font-semibold tracking-tight text-foreground">
-          This page didn't load
+          {formatted.title}
         </h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Something went wrong on our end. You can try refreshing or head back home.
+          {formatted.message}
         </p>
 
-        {/* Display real error details for quick diagnosis */}
-        <div className="mt-4 text-left rounded-lg bg-destructive/10 border border-destructive/30 p-3 max-h-60 overflow-auto">
-          <pre className="text-xs text-destructive font-mono whitespace-pre-wrap">
-            {errorMessage}
+        <details className="mt-4 text-left rounded-lg bg-destructive/10 border border-destructive/30 p-3">
+          <summary className="cursor-pointer text-xs font-semibold text-destructive">
+            प्राविधिक विवरण (Technical Details)
+          </summary>
+          <pre className="mt-2 max-h-60 overflow-auto text-xs text-destructive font-mono whitespace-pre-wrap">
+            {stackTrace}
           </pre>
-        </div>
+        </details>
 
         <div className="mt-6 flex flex-wrap justify-center gap-2">
           <button
@@ -71,13 +75,13 @@ function ErrorComponent({ error, reset }: ErrorComponentProps) {
             }}
             className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90"
           >
-            Try again
+            पुनः प्रयास गर्नुहोस् (Try again)
           </button>
           <a
             href="/"
             className="inline-flex items-center justify-center rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent"
           >
-            Go home
+            मुख्य पृष्ठ (Go home)
           </a>
         </div>
       </div>
@@ -134,9 +138,54 @@ function RootShell({ children }: { children: ReactNode }) {
 
 function RootComponent() {
   const { queryClient } = Route.useRouteContext();
+  const [isOffline, setIsOffline] = useState(false);
+
+  useEffect(() => {
+    setIsOffline(typeof navigator !== "undefined" ? !navigator.onLine : false);
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+
+    // Recover automatically once when a post-deploy lazy chunk fails to load on stale mobile tabs.
+    const handlePreloadError = (event: Event) => {
+      try {
+        const key = "hami_chunk_reload_at";
+        const last = Number(sessionStorage.getItem(key) || "0");
+        if (Date.now() - last > 15_000) {
+          event.preventDefault();
+          sessionStorage.setItem(key, String(Date.now()));
+          window.location.reload();
+        }
+      } catch {
+        // ignore storage errors
+      }
+    };
+
+    const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
+      reportLovableError(event.reason, { boundary: "window_unhandledrejection" });
+    };
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    window.addEventListener("vite:preloadError", handlePreloadError);
+    window.addEventListener("unhandledrejection", handleUnhandledRejection);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("vite:preloadError", handlePreloadError);
+      window.removeEventListener("unhandledrejection", handleUnhandledRejection);
+    };
+  }, []);
 
   return (
     <QueryClientProvider client={queryClient}>
+      {isOffline && (
+        <div
+          role="status"
+          className="no-print sticky top-0 z-[200] bg-warning px-3 py-1.5 text-center text-xs font-bold text-warning-foreground shadow-sm"
+        >
+          इन्टरनेट जडान विच्छेद छ (Offline) — नेटवर्क आएपछि डेटा स्वतः ताजा हुनेछ।
+        </div>
+      )}
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
       <AppShell><Outlet /></AppShell>
     </QueryClientProvider>

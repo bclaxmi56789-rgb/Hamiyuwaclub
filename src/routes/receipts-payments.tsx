@@ -1198,7 +1198,7 @@ function RPPage() {
 
       {/* Account modal */}
       {accModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center overflow-y-auto bg-black/50 p-4">
           <div className="w-full max-w-lg rounded-xl border bg-card p-5 shadow-xl">
             <h2 className="mb-4 text-lg font-extrabold text-foreground">
               {accForm.id

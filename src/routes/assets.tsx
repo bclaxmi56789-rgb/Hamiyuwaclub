@@ -2605,7 +2605,7 @@ function AssetsPage() {
           </div>
         )}
         {reportingItem && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs">
+          <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center overflow-y-auto bg-black/60 p-4 backdrop-blur-xs">
             <div className="relative w-full max-w-lg rounded-2xl border bg-card p-5 shadow-2xl space-y-4">
               <div className="border-b pb-3 flex items-center justify-between">
                 <div>

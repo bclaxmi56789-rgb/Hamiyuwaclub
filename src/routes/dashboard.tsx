@@ -1,5 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useWorkspace, WorkspacePage, money, EmptyRows } from "@/components/workspace";
+import { SectionErrorBoundary } from "@/components/section-error-boundary";
 import { Button } from "@/components/ui/button";
 import {
   np,
@@ -960,23 +961,25 @@ function Dashboard() {
       {/* ════════════════════════════════════════════════════════════════════ */}
       {activeSection === "map" && signedIn && userId && (
         <div>
-          <Suspense fallback={<SectionLoadingCard label="लाइभ नक्सा लोड हुँदैछ..." />}>
-            <LazyDashboardLiveMap
-              userId={userId}
-              userName={
-                (userEmail && userEmail.split("@")[0]) || `व्यवस्थापक-${userId.slice(0, 6)}`
-              }
-              people={query.data?.people ?? []}
-              toles={query.data?.toles ?? []}
-              trips={query.data?.trips ?? []}
-              receipts={query.data?.receipts ?? []}
-              plans={plans}
-              {...(ward ? { selectedWard: ward } : {})}
-              currentYear={year}
-              currentMonth={Number(todayBS().split("/")[1] || 1) - 1}
-              onRefresh={() => query.refetch()}
-            />
-          </Suspense>
+          <SectionErrorBoundary sectionName="लाइभ नक्सा (Live Map)" onReset={() => query.refetch()}>
+            <Suspense fallback={<SectionLoadingCard label="लाइभ नक्सा लोड हुँदैछ..." />}>
+              <LazyDashboardLiveMap
+                userId={userId}
+                userName={
+                  (userEmail && userEmail.split("@")[0]) || `व्यवस्थापक-${userId.slice(0, 6)}`
+                }
+                people={query.data?.people ?? []}
+                toles={query.data?.toles ?? []}
+                trips={query.data?.trips ?? []}
+                receipts={query.data?.receipts ?? []}
+                plans={plans}
+                {...(ward ? { selectedWard: ward } : {})}
+                currentYear={year}
+                currentMonth={Number(todayBS().split("/")[1] || 1) - 1}
+                onRefresh={() => query.refetch()}
+              />
+            </Suspense>
+          </SectionErrorBoundary>
         </div>
       )}
 
@@ -1343,9 +1346,11 @@ function Dashboard() {
             </div>
           </div>
 
-          <Suspense fallback={<SectionLoadingCard label="आम्दानी–खर्च ग्राफ लोड हुँदैछ..." />}>
-            <LazyMonthlyCashflowChart data={monthlyFinancialTrend} year={year} />
-          </Suspense>
+          <SectionErrorBoundary sectionName="आम्दानी–खर्च ग्राफ">
+            <Suspense fallback={<SectionLoadingCard label="आम्दानी–खर्च ग्राफ लोड हुँदैछ..." />}>
+              <LazyMonthlyCashflowChart data={monthlyFinancialTrend} year={year} />
+            </Suspense>
+          </SectionErrorBoundary>
 
           {/* Recent Expenses List */}
           <div className="rounded-xl border bg-card p-5 shadow-xs">

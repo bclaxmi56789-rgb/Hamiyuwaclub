@@ -608,7 +608,7 @@ function CollectionJourneyTab({
         </div>
 
         {/* Stats Row */}
-        <div className="grid grid-cols-4 gap-2 mt-3">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 mt-3">
           <div className="rounded-lg bg-card border p-2 text-center">
             <p className="text-[10px] text-muted-foreground">लक्ष्य</p>
             <p className="font-mono font-extrabold text-sm text-destructive">{money(journey.targetAmount)}</p>

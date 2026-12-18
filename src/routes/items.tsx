@@ -819,7 +819,7 @@ function ItemsAndAssetsPage() {
       {/* MODAL: ITEM MASTER DIALOG                                      */}
       {/* ══════════════════════════════════════════════════════════════ */}
       {itemDialogOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-start sm:items-center justify-center overflow-y-auto p-4">
           <div className="bg-card border rounded-2xl w-full max-w-lg shadow-xl overflow-hidden animate-in fade-in-50 zoom-in-95">
             <div className="flex items-center justify-between border-b px-6 py-4 bg-muted/30">
               <div className="flex items-center gap-2">
@@ -970,7 +970,7 @@ function ItemsAndAssetsPage() {
       {/* MODAL: FIXED ASSET MASTER DIALOG                               */}
       {/* ══════════════════════════════════════════════════════════════ */}
       {assetDialogOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-start sm:items-center justify-center overflow-y-auto p-4">
           <div className="bg-card border rounded-2xl w-full max-w-lg shadow-xl overflow-hidden animate-in fade-in-50 zoom-in-95">
             <div className="flex items-center justify-between border-b px-6 py-4 bg-muted/30">
               <div className="flex items-center gap-2">

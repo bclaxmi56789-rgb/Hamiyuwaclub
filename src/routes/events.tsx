@@ -2269,7 +2269,8 @@ function EventsPage() {
                     <div className="text-xs font-bold text-foreground border-b pb-1.5">
                       स्वीकृत विस्तृत बजेट शीर्षकहरू (Itemized Budget Breakdown):
                     </div>
-                    <table className="mt-2 w-full text-left text-xs border">
+                    <div className="overflow-x-auto">
+                      <table className="mt-2 w-full text-left text-xs border">
                       <thead className="bg-muted font-semibold">
                         <tr>
                           <th className="p-2 border">सि.नं.</th>
@@ -2293,6 +2294,7 @@ function EventsPage() {
                         ))}
                       </tbody>
                     </table>
+                    </div>
                   </div>
                 )}
 
@@ -2301,7 +2303,8 @@ function EventsPage() {
                 <div className="text-xs font-bold text-foreground border-b pb-1.5">
                   तोकिएका अधिकृत कर्मचारी तथा टोली प्रतिनिधिहरू (Authorized Team):
                 </div>
-                <table className="mt-2 w-full text-left text-xs border">
+                <div className="overflow-x-auto">
+                  <table className="mt-2 w-full text-left text-xs border">
                   <thead className="bg-muted font-semibold">
                     <tr>
                       <th className="p-2 border">सि.नं.</th>
@@ -2338,6 +2341,7 @@ function EventsPage() {
                     )}
                   </tbody>
                 </table>
+                </div>
               </div>
 
               {/* Signatures */}

@@ -445,6 +445,19 @@
 
 @media print { .no-print { display:none !important; } body { background: white; } }
 
+/* Mobile touch responsiveness & reduced-motion accessibility */
+button, a, select, input, textarea, [role="button"] {
+  touch-action: manipulation;
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
 /* When a voucher overlay is open, print only the voucher itself */
 @media print {
   body.print-voucher-open > :not(.print-portal) { display: none !important; }

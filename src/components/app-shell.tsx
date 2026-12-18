@@ -1083,7 +1083,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         );
       })()}
       <div
-        className={`min-h-screen overflow-x-hidden lg:grid lg:h-screen lg:overflow-hidden ${collapsed ? "lg:grid-cols-[72px_minmax(0,1fr)]" : "lg:grid-cols-[265px_minmax(0,1fr)]"}`}
+        className={`min-h-dvh overflow-x-hidden lg:grid lg:h-dvh lg:overflow-hidden ${collapsed ? "lg:grid-cols-[72px_minmax(0,1fr)]" : "lg:grid-cols-[265px_minmax(0,1fr)]"}`}
       >
         {/* Mobile drawer: taps outside (backdrop) or a menu item close it */}
         {drawerOpen && (
