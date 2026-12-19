@@ -1,6 +1,15 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import {
+  assertAdminRole,
+  checkRateLimit,
+  clearRateLimit,
+  getClientIpHint,
+  hashSecret,
+  signRoleToken,
+  verifySecret,
+} from "./security.server";
+import {
   DEFAULT_PLANS,
   fiscalYear,
   FISCAL_YEARS,
@@ -349,8 +358,25 @@ export const saveCustomer = createServerFn({ method: "POST" })
     const effectivePlan = isHomeAvailable ? data.plan : "";
     const effectivePlanId = isHomeAvailable ? data.plan_id : "";
     const effectivePlans = isHomeAvailable ? data.plans : [];
+    // Card numbers are auto-generated and immutable. Only accept a card field
+    // when it identifies an existing customer in this ward (edit flow).
+    const requestedCard = data.card.trim();
+    let effectiveCard = "";
+    if (requestedCard) {
+      const existingCard = await context.supabase
+        .from("customer_master")
+        .select("card")
+        .eq("owner_id", context.userId)
+        .eq("ward", cleanWard)
+        .eq("card", requestedCard)
+        .limit(1);
+      if (!existingCard.error && (existingCard.data ?? []).length > 0) {
+        effectiveCard = requestedCard;
+      }
+    }
     const normalizedPayload = {
       ...data,
+      card: effectiveCard,
       district: cleanDistrict,
       municipality: cleanMuni,
       ward: cleanWard,
@@ -374,24 +400,28 @@ export const saveCustomer = createServerFn({ method: "POST" })
       }
       return { ...(savedRow as Person), home_available: isHomeAvailable };
     }
-    let card = data.card.trim();
+    let card = effectiveCard;
     if (!card) {
       const counter = await context.supabase
         .from("member_counters")
         .select("last_number")
+        .eq("owner_id", context.userId)
         .maybeSingle();
-      const cardsRes = await context.supabase
-        .from("customer_master")
-        .select("card")
-        .eq("owner_id", context.userId);
-      const existingCards = (cardsRes.error ? [] : (cardsRes.data ?? [])) as { card: string }[];
-      // Seed from the max already-used numeric card so manually entered card
-      // numbers can never collide with auto-generated ones.
-      const maxUsed = existingCards.reduce((m, row) => {
-        const n = /^0*[1-9]\d*$/.test(row.card) ? parseInt(row.card, 10) : 0;
-        return Math.max(m, n);
-      }, 0);
-      const nextNum = Math.max((counter.data?.last_number ?? 0) + 1, maxUsed + 1);
+      let nextNum: number;
+      if (!counter.error && counter.data) {
+        nextNum = Number(counter.data.last_number || 0) + 1;
+      } else {
+        const cardsRes = await context.supabase
+          .from("customer_master")
+          .select("card")
+          .eq("owner_id", context.userId);
+        const existingCards = (cardsRes.error ? [] : (cardsRes.data ?? [])) as { card: string }[];
+        const maxUsed = existingCards.reduce((m, row) => {
+          const n = /^0*[1-9]\d*$/.test(row.card) ? parseInt(row.card, 10) : 0;
+          return Math.max(m, n);
+        }, 0);
+        nextNum = maxUsed + 1;
+      }
       await context.supabase
         .from("member_counters")
         .upsert({ owner_id: context.userId, last_number: nextNum });
@@ -1454,29 +1484,10 @@ export const deleteCustomer = createServerFn({ method: "POST" })
       card: z.string(),
     }),
   )
-  .handler(async ({ data, context }) => {
-    const rpcRes = await context.supabase.rpc("delete_customer_master", { p: data });
-    if (!rpcRes.error) {
-      return true;
-    }
-    const check = await context.supabase
-      .from("receipt_month_payments")
-      .select("card")
-      .eq("ward", data.ward)
-      .eq("card", data.card)
-      .limit(1);
-    if (check.data && check.data.length > 0) {
-      throw new Error("Cannot delete customer who already has receipt records.");
-    }
-    const delRes = await context.supabase
-      .from("customer_master")
-      .delete()
-      .eq("ward", data.ward)
-      .eq("card", data.card);
-    if (delRes.error) {
-      throw new Error(delRes.error.message || "Could not delete customer.");
-    }
-    return true;
+  .handler(async () => {
+    throw new Error(
+      "ग्राहक मेट्न मिल्दैन — कार्ड नं. स्थायी हुन्छ (Customer cards cannot be deleted).",
+    );
   });
 
 // ─── Driver trip sessions (start / share GPS / end; type: collection | dumping) ──
@@ -2005,6 +2016,7 @@ export const deleteMember = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator(z.object({ id: z.string() }))
   .handler(async ({ data, context }) => {
+    assertAdminRole(context.userId);
     let res = await context.supabase
       .from("members")
       .delete()
@@ -2125,6 +2137,7 @@ export const deleteEmployee = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator(z.object({ id: z.string() }))
   .handler(async ({ data, context }) => {
+    assertAdminRole(context.userId);
     const res = await context.supabase
       .from("employee_master")
       .delete()
@@ -3777,6 +3790,7 @@ export const saveAppConfiguration = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data, context }) => {
+    assertAdminRole(context.userId);
     const KEY_COLS = ["gemini_api_key", "openrouter_api_key", "openai_api_key", "custom_ai_key"];
     // Some databases may still have the pre-key table shape — probe which key columns exist
     const probe = await context.supabase
@@ -3802,6 +3816,11 @@ export const saveAppConfiguration = createServerFn({ method: "POST" })
       owner_id: context.userId,
       updated_at: new Date().toISOString(),
     };
+    if (typeof data.admin_pin === "string" && data.admin_pin.trim()) {
+      payload["admin_pin"] = hashSecret(data.admin_pin.trim());
+    } else {
+      delete payload["admin_pin"];
+    }
     if (!hasKeys) for (const k of KEY_COLS) delete payload[k];
     const send = (pl: Record<string, unknown>) =>
       context.supabase
@@ -5026,6 +5045,7 @@ export const deleteTheliStockBatch = createServerFn({ method: "POST" })
 export const clearAllTheliData = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    assertAdminRole(context.userId);
     try {
       await context.supabase.from("theli_stock_items").delete().eq("owner_id", context.userId);
 
@@ -5073,6 +5093,7 @@ export const saveEmployeePermissionBatch = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data, context }) => {
+    assertAdminRole(context.userId);
     const rows = data.permissions.map((p) => ({
       id: `perm-${data.employee_id}-${p.page_path.replace(/[^a-zA-Z0-9]/g, "_")}`,
       owner_id: context.userId,
@@ -5104,19 +5125,29 @@ export const saveEmployeePermissionBatch = createServerFn({ method: "POST" })
 export const getEmployeeCredentialsList = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
+    assertAdminRole(context.userId);
     // Errors propagate to the caller so the Settings UI can show exactly why
     // the vault is unavailable (e.g. table not migrated yet). Never silently
     // pretend an empty list means "no credentials saved".
     const res = await context.supabase
       .from("employee_credentials")
-      .select("*")
+      .select(
+        "id, employee_id, owner_id, employee_name, login_id, login_password, login_pin, is_active, notes, created_at, updated_at",
+      )
       .eq("owner_id", context.userId);
     if (res.error) {
       throw new Error(
         `Credentials vault रिड्डमा छैन (table missing?) — SQL migration चलाउनुहोस्: ${res.error.message}`,
       );
     }
-    return res.data ?? [];
+    // Never return raw passwords or PINs to the browser.
+    return (res.data ?? []).map((row) => ({
+      ...row,
+      login_password: "",
+      login_pin: "",
+      has_password: Boolean(row.login_password),
+      has_pin: Boolean(row.login_pin),
+    }));
   });
 
 export const saveEmployeeCredentials = createServerFn({ method: "POST" })
@@ -5126,40 +5157,80 @@ export const saveEmployeeCredentials = createServerFn({ method: "POST" })
       employee_id: z.string().trim().min(1, "कर्मचारी छान्नुहोस्"),
       employee_name: z.string().trim().optional().default(""),
       login_id: z.string().trim().min(1, "लगइन आईडी आवश्यक छ"),
-      login_password: z.string().trim().min(1, "पासवर्ड आवश्यक छ"),
+      login_password: z.string().trim().optional().default(""),
       login_pin: z
         .string()
         .trim()
-        .regex(/^\d{4}$/, "PIN चार अंकको हुनुपर्छ (4 digits)"),
+        .refine((v) => v === "" || /^\d{4}$/.test(v), "PIN चार अंकको हुनुपर्छ (4 digits)")
+        .optional()
+        .default(""),
       is_active: z.boolean().optional().default(true),
       notes: z.string().optional().default(""),
     }),
   )
   .handler(async ({ data, context }) => {
-    const payload = {
-      employee_id: data.employee_id,
-      owner_id: context.userId,
-      employee_name: data.employee_name || "",
-      login_id: data.login_id,
-      login_password: data.login_password,
-      login_pin: data.login_pin,
-      is_active: data.is_active,
-      notes: data.notes || "",
-      updated_at: new Date().toISOString(),
-    };
-
+    assertAdminRole(context.userId);
     try {
+      const existingRes = await context.supabase
+        .from("employee_credentials")
+        .select("login_password, login_pin")
+        .eq("owner_id", context.userId)
+        .eq("employee_id", data.employee_id)
+        .maybeSingle();
+      const existing = existingRes.data as {
+        login_password?: string | null;
+        login_pin?: string | null;
+      } | null;
+
+      const nextPasswordPlain = data.login_password.trim();
+      const nextPinPlain = data.login_pin.trim();
+
+      const storedPassword = nextPasswordPlain
+        ? hashSecret(nextPasswordPlain)
+        : existing?.login_password || "";
+      const storedPin = nextPinPlain
+        ? hashSecret(nextPinPlain)
+        : existing?.login_pin || "";
+
+      if (!storedPassword) {
+        return { success: false, error: "पासवर्ड आवश्यक छ।" };
+      }
+      if (!storedPin) {
+        return { success: false, error: "PIN चार अंकको हुनुपर्छ (4 digits)।" };
+      }
+
+      const payload = {
+        employee_id: data.employee_id,
+        owner_id: context.userId,
+        employee_name: data.employee_name || "",
+        login_id: data.login_id,
+        login_password: storedPassword,
+        login_pin: storedPin,
+        is_active: data.is_active,
+        notes: data.notes || "",
+        updated_at: new Date().toISOString(),
+      };
+
       const res = await context.supabase
         .from("employee_credentials")
         .upsert(payload, { onConflict: "employee_id" })
-        .select("*")
+        .select("id, employee_id, owner_id, employee_name, login_id, is_active, notes, created_at, updated_at")
         .single();
       if (res.error) {
-        return { success: false, credential: payload, error: res.error.message };
+        return { success: false, error: res.error.message };
       }
-      return { success: true, credential: res.data };
+      return {
+        success: true,
+        credential: {
+          ...res.data,
+          login_password: "",
+          login_pin: "",
+          has_password: true,
+          has_pin: true,
+        },
+      };
     } catch (e: any) {
-      return { success: false, credential: payload, error: e?.message };
+      return { success: false, error: e?.message };
     }
   });
 
@@ -5171,6 +5242,7 @@ export const deleteEmployeeCredentials = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data, context }) => {
+    assertAdminRole(context.userId);
     try {
       const res = await context.supabase
         .from("employee_credentials")
@@ -5185,7 +5257,7 @@ export const deleteEmployeeCredentials = createServerFn({ method: "POST" })
   });
 
 // PIN unlock: verify an employee's login PIN server-side so the client never
-// receives PINs to compare. Returns only identity info on success.
+// receives PINs to compare. Returns only identity info + signed roleToken on success.
 export const verifyEmployeePin = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator(
@@ -5195,6 +5267,15 @@ export const verifyEmployeePin = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data, context }) => {
+    const rateKey = `emp_pin:${context.userId}:${data.employee_id}`;
+    const limit = checkRateLimit(rateKey, 5, 5 * 60 * 1000);
+    if (!limit.allowed) {
+      return {
+        ok: false,
+        code: "rate_limited" as const,
+        error: `धेरै पटक गलत PIN प्रविष्ट गरियो। कृपया ${limit.retryAfterSec} सेकेन्ड पछि पुनः प्रयास गर्नुहोस्।`,
+      };
+    }
     try {
       const res = await context.supabase
         .from("employee_credentials")
@@ -5212,17 +5293,27 @@ export const verifyEmployeePin = createServerFn({ method: "POST" })
       if (!cred || !cred.is_active) {
         return { ok: false, code: "not_found" as const };
       }
-      if (!/^\d{4}$/.test(cred.login_pin)) {
+      if (!cred.login_pin || (!cred.login_pin.startsWith("scrypt$") && !/^\d{4}$/.test(cred.login_pin))) {
         return { ok: false, code: "pin_not_set" as const };
       }
-      if (cred.login_pin !== data.pin) {
+      const verified = verifySecret(data.pin, cred.login_pin);
+      if (!verified.matched) {
         return { ok: false, code: "wrong_pin" as const };
+      }
+      clearRateLimit(rateKey);
+      if (verified.needsUpgrade) {
+        await context.supabase
+          .from("employee_credentials")
+          .update({ login_pin: hashSecret(data.pin), updated_at: new Date().toISOString() })
+          .eq("owner_id", context.userId)
+          .eq("employee_id", cred.employee_id);
       }
       return {
         ok: true,
         code: "ok" as const,
         employee_id: cred.employee_id,
         employee_name: cred.employee_name,
+        roleToken: signRoleToken(context.userId, "employee", cred.employee_id),
       };
     } catch (e: any) {
       return { ok: false, code: "error" as const, error: e?.message };
@@ -5241,6 +5332,15 @@ export const verifyAdminPin = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data, context }) => {
+    const rateKey = `admin_pin:${context.userId}`;
+    const limit = checkRateLimit(rateKey, 5, 5 * 60 * 1000);
+    if (!limit.allowed) {
+      return {
+        ok: false,
+        code: "rate_limited" as const,
+        error: `धेरै पटक गलत Admin PIN प्रविष्ट गरियो। कृपया ${limit.retryAfterSec} सेकेन्ड पछि पुनः प्रयास गर्नुहोस्।`,
+      };
+    }
     try {
       const res = await context.supabase
         .from("app_configuration")
@@ -5253,30 +5353,49 @@ export const verifyAdminPin = createServerFn({ method: "POST" })
 
       if (!configuredPin) {
         // No admin PIN in DB yet: fall back to the PIN captured during signup
-        // (stored in the user's auth metadata), and persist it on first match.
+        // (stored in the user's auth metadata), and persist its hash on first match.
         const metaPin = String((context.claims as any)?.user_metadata?.admin_pin || "").trim();
         if (metaPin) {
-          if (metaPin === data.pin) {
+          const metaVerified = verifySecret(data.pin, metaPin);
+          if (metaVerified.matched) {
+            clearRateLimit(rateKey);
             await context.supabase.from("app_configuration").upsert(
               {
                 owner_id: context.userId,
-                admin_pin: data.pin,
+                admin_pin: hashSecret(data.pin),
                 updated_at: new Date().toISOString(),
               },
               { onConflict: "owner_id" },
             );
-            return { ok: true, code: "ok" as const };
+            return {
+              ok: true,
+              code: "ok" as const,
+              roleToken: signRoleToken(context.userId, "admin", null),
+            };
           }
           return { ok: false, code: "wrong_pin" as const };
         }
         return { ok: false, code: "pin_not_set" as const };
       }
 
-      if (configuredPin !== data.pin) {
+      const verified = verifySecret(data.pin, configuredPin);
+      if (!verified.matched) {
         return { ok: false, code: "wrong_pin" as const };
       }
 
-      return { ok: true, code: "ok" as const };
+      clearRateLimit(rateKey);
+      if (verified.needsUpgrade) {
+        await context.supabase
+          .from("app_configuration")
+          .update({ admin_pin: hashSecret(data.pin), updated_at: new Date().toISOString() })
+          .eq("owner_id", context.userId);
+      }
+
+      return {
+        ok: true,
+        code: "ok" as const,
+        roleToken: signRoleToken(context.userId, "admin", null),
+      };
     } catch (e: any) {
       return { ok: false, code: "error" as const, error: e?.message };
     }
@@ -5295,9 +5414,19 @@ export const saveAdminPin = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     try {
+      const existingConf = await context.supabase
+        .from("app_configuration")
+        .select("admin_pin")
+        .eq("owner_id", context.userId)
+        .maybeSingle();
+      const alreadyHasPin = Boolean((existingConf.data as { admin_pin?: string | null } | null)?.admin_pin);
+      if (alreadyHasPin) {
+        assertAdminRole(context.userId);
+      }
+      const hashedPin = hashSecret(data.admin_pin);
       const payload = {
         owner_id: context.userId,
-        admin_pin: data.admin_pin,
+        admin_pin: hashedPin,
         updated_at: new Date().toISOString(),
       };
       // Upsert into app_configuration for this user
@@ -5310,7 +5439,7 @@ export const saveAdminPin = createServerFn({ method: "POST" })
         // Fallback: try update if upsert failed due to missing constraint
         const upd = await context.supabase
           .from("app_configuration")
-          .update({ admin_pin: data.admin_pin, updated_at: new Date().toISOString() })
+          .update({ admin_pin: hashedPin, updated_at: new Date().toISOString() })
           .eq("owner_id", context.userId)
           .select("admin_pin");
         if (upd.error) {
@@ -5657,6 +5786,11 @@ export const recordPublicVisitorEntry = createServerFn({ method: "POST" })
     }),
   )
   .handler(async ({ data }) => {
+    const ipHint = getClientIpHint();
+    const limit = checkRateLimit(`pub_visitor:${data.owner_id}:${ipHint}`, 20, 60 * 1000);
+    if (!limit.allowed) {
+      throw new Error("धेरै अनुरोध पठाइयो। कृपया एक मिनेट पछि पुनः प्रयास गर्नुहोस्।");
+    }
     if (data.has_vehicle) {
       if (!data.vehicle_type.trim()) {
         throw new Error("सवारीको प्रकार (Vehicle Type) अनिवार्य छ।");
@@ -5687,6 +5821,10 @@ export const recordPublicVisitorEntry = createServerFn({ method: "POST" })
     const hasServiceRole = Boolean(process.env["SUPABASE_SERVICE_ROLE_KEY"]);
     if (hasServiceRole) {
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+      const ownerCheck = await supabaseAdmin.auth.admin.getUserById(data.owner_id);
+      if (ownerCheck.error || !ownerCheck.data?.user) {
+        throw new Error("अमान्य संस्था QR कोड (Invalid Gate QR)।");
+      }
       let res = await supabaseAdmin.from("visitor_logs").insert(rowPayload);
       if (res.error && /column|schema cache/i.test(res.error.message || "")) {
         res = await supabaseAdmin.from("visitor_logs").insert(baseRow);

@@ -379,7 +379,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     if (typeof window === "undefined") return false;
     try {
       const saved = JSON.parse(sessionStorage.getItem("hami_pin_lock_v1") || "null");
-      return Boolean(saved && (saved.role === "admin" || (saved.role === "employee" && saved.emp)));
+      return Boolean(
+        saved &&
+          typeof saved.roleToken === "string" &&
+          saved.roleToken.length > 0 &&
+          (saved.role === "admin" || (saved.role === "employee" && saved.emp)),
+      );
     } catch {}
     return false;
   });
@@ -414,7 +419,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         return false;
       }
       const saved = JSON.parse(raw);
-      if (saved && saved.uid === uid) {
+      if (
+        saved &&
+        saved.uid === uid &&
+        typeof saved.roleToken === "string" &&
+        saved.roleToken.length > 0
+      ) {
         if (saved.role === "employee" && saved.emp) {
           setPinUnlocked(true);
           setCurrentRole("employee");
@@ -456,14 +466,29 @@ export function AppShell({ children }: { children: ReactNode }) {
           try {
             sessionStorage.setItem(
               "hami_pin_lock_v1",
-              JSON.stringify({ uid: userId, role: "admin", emp: null }),
+              JSON.stringify({
+                uid: userId,
+                role: "admin",
+                emp: null,
+                roleToken: (result as { roleToken?: string }).roleToken || "",
+              }),
             );
           } catch {}
           setPinUnlocked(true);
           setGatePin("");
+        } else if ((result as { code?: string }).code === "rate_limited") {
+          setGateError(
+            (result as { error?: string }).error ||
+              "धेरै पटक गलत PIN प्रविष्ट गरियो। कृपया केही समय पछि प्रयास गर्नुहोस्।",
+          );
         } else if (result.code === "wrong_pin") {
           setGateError("Admin PIN मिलेन। कृपया सही पिन प्रविष्ट गर्नुहोस्।");
-        } else if (result.code === "pin_not_set") {
+        } else if ((result as { code?: string }).code === "rate_limited") {
+        setGateError(
+          (result as { error?: string }).error ||
+            "धेरै पटक गलत PIN प्रविष्ट गरियो। कृपया केही समय पछि प्रयास गर्नुहोस्।",
+        );
+      } else if (result.code === "pin_not_set") {
           setGateError(
             "Admin PIN सेट गरिएको छैन। Settings मा जाई Admin PIN राख्नुहोस्।",
           );
@@ -496,7 +521,12 @@ export function AppShell({ children }: { children: ReactNode }) {
         try {
           sessionStorage.setItem(
             "hami_pin_lock_v1",
-            JSON.stringify({ uid: userId, role: "employee", emp: gateEmpId }),
+            JSON.stringify({
+              uid: userId,
+              role: "employee",
+              emp: gateEmpId,
+              roleToken: (result as { roleToken?: string }).roleToken || "",
+            }),
           );
         } catch {}
         setPinUnlocked(true);
@@ -537,6 +567,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         if (firstAllowed && !canViewPage(cachedPerms, gateEmpId, currentPath)) {
           void navigate({ to: firstAllowed as never, replace: true });
         }
+      } else if ((result as { code?: string }).code === "rate_limited") {
+        setGateError(
+          (result as { error?: string }).error ||
+            "धेरै पटक गलत PIN प्रविष्ट गरियो। कृपया केही समय पछि प्रयास गर्नुहोस्।",
+        );
       } else if (result.code === "pin_not_set") {
         setGateError("यो कर्मचारीको PIN सेट गरिएको छैन। Admin ले Settings मा PIN राख्नुपर्छ।");
       } else if (result.code === "wrong_pin" || result.code === "not_found") {

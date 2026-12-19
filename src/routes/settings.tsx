@@ -191,12 +191,12 @@ function SettingsPage() {
     }
     setEmpPermMap(map);
 
-    // Sync vault credentials fields for this employee
+    // Sync vault credentials fields for this employee (never pre-fill stored secrets)
     const matchedCred = credentialsList.find((c) => c.employee_id === selectedEmpId);
     if (matchedCred) {
       setEmpLoginId(matchedCred.login_id);
-      setEmpPassword(matchedCred.login_password);
-      setEmpPin(matchedCred.login_pin || "");
+      setEmpPassword("");
+      setEmpPin("");
       setEmpNotes(matchedCred.notes || "");
     } else {
       // Default suggested login ID
@@ -215,11 +215,12 @@ function SettingsPage() {
       alert("लगइन आईडी भर्नुहोस्।");
       return;
     }
-    if (!empPassword.trim()) {
+    const existingCred = credentialsList.find((c) => c.employee_id === selectedEmpId);
+    if (!existingCred && !empPassword.trim()) {
       alert("पासवर्ड भर्नुहोस्।");
       return;
     }
-    if (!/^\d{4}$/.test(empPin.trim())) {
+    if ((!existingCred || empPin.trim()) && !/^\d{4}$/.test(empPin.trim())) {
       alert("PIN चार अंकको हुनुपर्छ (उदा. 1234)। सङ्केत: यो PIN ले कर्मचारीको पहुँच खोल्छ।");
       return;
     }
